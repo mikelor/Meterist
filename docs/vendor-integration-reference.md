@@ -972,15 +972,15 @@ not adopted.
 
 This is the data behind the model-selection evaluation epic (#120): which prompt a person sent, which model the engine
 ran (including when the Auto model picker chooses), and the tokens each model call used. It is evaluation data, not
-billing: Gemini Enterprise bills a seat subscription, not tokens, so none of it changes a spend figure. Findings below
+billing: it does not change any spend figure, and no token-driven per-user Gemini charge has been identified. Findings below
 came from the owner's manual spike on a test tenant with **content logging on** and the **owner's own identity**, not a
-least-privilege service account. Nothing here has been run from Meterist yet.
+least-privilege service account. Nothing here has been run from Meterist yet, so statements about what Meterist "will" do describe the plan in epic #120.
 
 **Turning it on (Meterist never does this; it is a client-side setting).** A Discovery Engine v1alpha Engine PATCH with
 `?updateMask=observabilityConfig` and a body that sends both `observabilityEnabled` and `sensitiveLoggingEnabled`. The
 host is `<location>-discoveryengine.googleapis.com`, or `discoveryengine.googleapis.com` for `global`. Per Google's
 reference, `observabilityEnabled=false` makes the other flags ignored, and `sensitiveLoggingEnabled=false` sanitizes the
-sensitive fields (prompts and responses). Meterist only ever reads, and never sends a PATCH.
+sensitive fields (prompts and responses). Meterist is a read-only consumer and, by rule, will never send a PATCH.
 
 **The audit log.** `projects/<project>/logs/discoveryengine.googleapis.com%2Fgemini_enterprise_user_activity`. Each
 assistant turn is one entry whose `jsonPayload.logMetadata.methodName` is `StreamAssist`.
@@ -991,13 +991,13 @@ assistant turn is one entry whose `jsonPayload.logMetadata.methodName` is `Strea
 | User | the entry's `userIamPrincipal` (`request.userInfo.userId` and `userPseudoId` were missing) |
 | Selection mode | `jsonPayload.response.modelInfo.modelSelectionMode`: `MODEL_SELECTION_MODE_AUTO` or `MODEL_SELECTION_MODE_EXPLICIT` |
 | Model that ran | `jsonPayload.response.modelInfo.model`; `requestedModel` appears only on Explicit turns |
-| Trace | `trace` (a bare trace ID) |
+| Trace | `trace`, observed as a bare trace ID; Cloud Logging normally returns `projects/<project>/traces/<id>`, so the join must accept both forms |
 | Span join key | `assistToken` (equals the span label `gemini_enterprise.assist_token`) |
 | Prompt | `jsonPayload.request.query.parts[].text` (also `query.text`), present only with content logging on |
 | Answer state | `answer.state`, listed in Google's field list for `StreamAssist` and **not yet seen in the spike** |
 | Response text | `serviceTextReply`; **Meterist does not read or store it** |
 
-With content logging off the prompt reads as the placeholder `<elided>`. That the user, model and trace fields
+The spike notes record the field names above but not which are top-level `LogEntry` fields (`trace`, `userIamPrincipal` and `assistToken` may be) and which are under `jsonPayload`; the key-paths check in issue #131 settles that. With content logging off the prompt reads as the placeholder `<elided>`. That the user, model and trace fields
 survive in that state is **unverified**; every spike finding was made with content logging on.
 
 **Token usage.** Cloud Logging and Cloud Monitoring do not carry it: Monitoring has no token metric, its `model_id` is
@@ -1012,7 +1012,7 @@ is decimal.
 
 **Join and quirks.** The trace ID joins the audit entry, the (unread) `gen_ai` log and the spans. On one Auto turn the
 audit entry's model (`gemini-3.6-flash`) differed from its spans' `gen_ai.request.model` (`gemini-3.5-flash`), so
-Meterist keeps both and overwrites neither. One 24-hour sample on a test tenant had 36 turns, 141 model calls and about
+Meterist will keep both and overwrite neither. One 24-hour sample on a test tenant had 36 turns, 141 model calls and about
 10.2 million input tokens. Cache-read and reasoning tokens appear only in the `gen_ai` log, which Meterist does not read
 (it holds full prompts and tool, email and document content); reconsidering that is issue #133.
 
@@ -1021,11 +1021,11 @@ run at least monthly, and rows already stored are never degraded by a later, thi
 
 **Roles.** Google's usage-audit page says reading the log needs Logs Viewer (`roles/logging.viewer`) and enabling it needs
 a Discovery Engine admin role. A Trace read role (probably `roles/cloudtrace.user`) and a Discovery Engine viewer role for
-reading the Engine settings are assumed, not confirmed. **Unverified; to settle with the real least-privilege service account.**
+reading the Engine settings are assumed, not confirmed. If the log sits in a log type or bucket that needs private-log access, `roles/logging.privateLogViewer` may also be required. **Unverified; to settle with the real least-privilege service account.**
 
 **User identity under workforce identity federation.** Google's IAM audit examples show the workforce principal as
 `principal://iam.googleapis.com/locations/global/workforcePools/<pool>/subject/<id>`, and `principalEmail` as an email.
-Meterist parses the part after `/subject/`, lowercases it, and falls back to the whole value. Whether `userIamPrincipal`
+Meterist will parse the part after `/subject/`, lowercase it, and fall back to the whole value. Whether `userIamPrincipal`
 in this log has that form, and whether the parsed subject equals the roster's `userPrincipal` email, is **unverified**
 (issue #131).
 
