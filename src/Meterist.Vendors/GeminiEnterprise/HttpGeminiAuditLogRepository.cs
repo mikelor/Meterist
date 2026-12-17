@@ -44,13 +44,15 @@ public sealed partial class HttpGeminiAuditLogRepository : IGeminiAuditLogReposi
     private readonly HttpClient _client;
     private readonly IGeminiAccessTokenProvider _tokens;
     private readonly ILogger<HttpGeminiAuditLogRepository> _logger;
+    private readonly GeminiReadPacing _pacing;
 
     public HttpGeminiAuditLogRepository(
-        HttpClient client, IGeminiAccessTokenProvider tokens, ILogger<HttpGeminiAuditLogRepository> logger)
+        HttpClient client, IGeminiAccessTokenProvider tokens, ILogger<HttpGeminiAuditLogRepository> logger, GeminiReadPacing? pacing = null)
     {
         _client = client;
         _tokens = tokens;
         _logger = logger;
+        _pacing = pacing ?? GeminiReadPacing.ForAuditLog;
     }
 
     public async Task<AuditLogReadResult> ListTurnEntriesAsync(
@@ -86,6 +88,7 @@ public sealed partial class HttpGeminiAuditLogRepository : IGeminiAuditLogReposi
         var skipped = 0;
         string? pageToken = null;
         var seenTokens = new HashSet<string>(StringComparer.Ordinal);
+        var sender = new PacedPageSender(_client, _pacing, _logger, "Cloud Logging");
 
         for (var pageIndex = 0; pageIndex < MaxPages; pageIndex++)
         {
@@ -101,18 +104,23 @@ public sealed partial class HttpGeminiAuditLogRepository : IGeminiAuditLogReposi
                 payload["pageToken"] = pageToken;
             }
 
-            using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(baseAddress, "v2/entries:list"))
+            var json = JsonSerializer.Serialize(payload);
+            HttpRequestMessage CreateRequest()
             {
-                Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json"),
-            };
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-            request.MarkSensitive();
+                var request = new HttpRequestMessage(HttpMethod.Post, new Uri(baseAddress, "v2/entries:list"))
+                {
+                    Content = new StringContent(json, Encoding.UTF8, "application/json"),
+                };
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+                request.MarkSensitive();
+                return request;
+            }
 
             // Deliberately neither the filter nor the page token: the filter names the app and the token may encode a position in a log of people.
             _logger.LogDebug("Reading Gemini Enterprise assistant-turn log entries, page {Page}.", pageIndex + 1);
 
-            using var response = await _client.SendAsync(request, cancellationToken).ConfigureAwait(false);
-            ThrowIfNotSuccess(response);
+            using var response = await sender.SendAsync(CreateRequest, pageIndex + 1, cancellationToken).ConfigureAwait(false);
+            ThrowIfNotSuccess(response, _pacing.MaxQuotaRetries);
 
             var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
             string? next;
@@ -339,11 +347,18 @@ public sealed partial class HttpGeminiAuditLogRepository : IGeminiAuditLogReposi
 
     private static string? NullIfBlank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
-    private static void ThrowIfNotSuccess(HttpResponseMessage response)
+    private static void ThrowIfNotSuccess(HttpResponseMessage response, int quotaRetries)
     {
         if (response.IsSuccessStatusCode)
         {
             return;
+        }
+
+        if (response.StatusCode == HttpStatusCode.TooManyRequests)
+        {
+            throw new InvalidOperationException(
+                $"The Cloud Logging read was still over its request quota (429) after waiting and trying again {quotaRetries} times. "
+                + "Nothing was stored. Try again in a few minutes, or read a shorter window.");
         }
 
         if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)

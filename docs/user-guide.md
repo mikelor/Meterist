@@ -152,7 +152,7 @@ dotnet run --project src/Meterist.Cli -- turns label --tenant <your-tenant-id> -
 ```
 
 Times are UTC. `--since` and `--until` take an ISO date or date-time (nothing looser), or how long ago in lowercase units (`30m`, `24h`, `7d`, `2w`);
-`--until` defaults to now and `--since` to 24 hours before it. Google keeps the logs and traces for **30 days**, so a pull cannot start earlier than that or span more, and you should
+`--until` defaults to now and `--since` to 24 hours before it. Google keeps the logs and traces for **30 days**, so a pull cannot start earlier than that or span more (`--since 30d` is accepted; the refusal for an older start suggests `29d`). A long window reads many pages and Google limits how fast, so Meterist spaces its requests and, when Google says "too many requests" (429), waits and carries on; a 30-day pull can take a few minutes, and it prints a warning line with the wait each time. If it still gives up it stores nothing and says so, and you can run it again or read a shorter window. You should
 pull at least monthly while you need the history. It is safe to repeat: each turn is keyed by Google's trace id, a re-read never makes a
 stored turn worse, and stored turns are kept after Google's logs age out. `--run-label` puts a free-text label on every turn the pull
 reads; `turns label` sets one afterwards on turns already stored, by the time Google logged them (and `--user` narrows it to one person).

@@ -44,13 +44,15 @@ public sealed partial class HttpGeminiTraceRepository : IGeminiTraceRepository
     private readonly HttpClient _client;
     private readonly IGeminiAccessTokenProvider _tokens;
     private readonly ILogger<HttpGeminiTraceRepository> _logger;
+    private readonly GeminiReadPacing _pacing;
 
     public HttpGeminiTraceRepository(
-        HttpClient client, IGeminiAccessTokenProvider tokens, ILogger<HttpGeminiTraceRepository> logger)
+        HttpClient client, IGeminiAccessTokenProvider tokens, ILogger<HttpGeminiTraceRepository> logger, GeminiReadPacing? pacing = null)
     {
         _client = client;
         _tokens = tokens;
         _logger = logger;
+        _pacing = pacing ?? GeminiReadPacing.ForTraces;
     }
 
     public async Task<TraceReadResult> ListTurnTracesAsync(
@@ -89,20 +91,25 @@ public sealed partial class HttpGeminiTraceRepository : IGeminiTraceRepository
         var skipped = 0;
         string? pageToken = null;
         var seenTokens = new HashSet<string>(StringComparer.Ordinal);
+        var sender = new PacedPageSender(_client, _pacing, _logger, "Cloud Trace");
 
         for (var pageIndex = 0; pageIndex < MaxPages; pageIndex++)
         {
             var url = new Uri(baseAddress, path + (pageToken is null ? string.Empty : $"&pageToken={Uri.EscapeDataString(pageToken)}"));
 
-            using var request = new HttpRequestMessage(HttpMethod.Get, url);
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-            request.MarkSensitive();
+            HttpRequestMessage CreateRequest()
+            {
+                var request = new HttpRequestMessage(HttpMethod.Get, url);
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+                request.MarkSensitive();
+                return request;
+            }
 
             // Deliberately not the URL: after the first page it carries a page token.
             _logger.LogDebug("Reading Gemini Enterprise turn traces, page {Page}.", pageIndex + 1);
 
-            using var response = await _client.SendAsync(request, cancellationToken).ConfigureAwait(false);
-            ThrowIfNotSuccess(response);
+            using var response = await sender.SendAsync(CreateRequest, pageIndex + 1, cancellationToken).ConfigureAwait(false);
+            ThrowIfNotSuccess(response, _pacing.MaxQuotaRetries);
 
             // Span labels can hold raw control characters, which are not legal inside a JSON string.
             var body = CleanControlCharacters(await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false));
@@ -386,11 +393,18 @@ public sealed partial class HttpGeminiTraceRepository : IGeminiTraceRepository
         return ok && parsed >= 0 ? parsed : null;
     }
 
-    private static void ThrowIfNotSuccess(HttpResponseMessage response)
+    private static void ThrowIfNotSuccess(HttpResponseMessage response, int quotaRetries)
     {
         if (response.IsSuccessStatusCode)
         {
             return;
+        }
+
+        if (response.StatusCode == HttpStatusCode.TooManyRequests)
+        {
+            throw new InvalidOperationException(
+                $"The Cloud Trace read was still over its request quota (429) after waiting and trying again {quotaRetries} times. "
+                + "Nothing was stored. Try again in a few minutes, or read a shorter window.");
         }
 
         if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
