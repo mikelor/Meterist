@@ -96,6 +96,25 @@ public static class RosterHttpClients
         return services;
     }
 
+    /// <summary>
+    /// The Cloud Trace read of the model calls behind Gemini Enterprise turns. A page token locates a position in a list of
+    /// traces, so the factory's request logging is removed and requests are marked sensitive; auto-redirect is off because every
+    /// request carries a bearer token.
+    /// </summary>
+    public static IServiceCollection AddGeminiTraceHttpClient(this IServiceCollection services)
+    {
+        services.TryAddSingleton<GeminiEnterprise.IGeminiAccessTokenProvider, GeminiEnterprise.ServiceAccountAccessTokenProvider>();
+        services
+            .AddHttpClient<GeminiEnterprise.IGeminiTraceRepository, GeminiEnterprise.HttpGeminiTraceRepository>(client =>
+            {
+                client.BaseAddress = new Uri("https://cloudtrace.googleapis.com/");
+            })
+            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
+            .RemoveAllLoggers();
+
+        return services;
+    }
+
     public static IServiceCollection AddClaudeRosterHttpClient(this IServiceCollection services)
     {
         services

@@ -14,7 +14,7 @@ public enum TurnSelectionMode
 /// <summary>What one step of a turn was.</summary>
 public enum TurnStepKind
 {
-    /// <summary>A span this version does not classify. Kept so the order of the turn is complete.</summary>
+    /// <summary>A span this version does not classify. Reserved: nothing produces it yet, and the Trace client drops spans it does not know.</summary>
     Other = 0,
 
     /// <summary>One model call. <see cref="AssistantTurnStep.Name"/> is the model, and the token counts are set.</summary>
