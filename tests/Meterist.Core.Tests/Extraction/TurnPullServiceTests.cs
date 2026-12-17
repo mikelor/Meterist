@@ -274,6 +274,9 @@ public class TurnPullServiceTests
 
         public Task<int> PurgeAsync(string tenantId, Guid vendorId, DateTime? before, bool textOnly, CancellationToken cancellationToken = default) =>
             Task.FromResult(0);
+
+        public Task<int> CountForPurgeAsync(string tenantId, Guid vendorId, DateTime? before, bool textOnly, CancellationToken cancellationToken = default) =>
+            Task.FromResult(0);
     }
 
     private sealed class ListLogger : ILogger<TurnPullService>

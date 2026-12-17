@@ -355,11 +355,99 @@ internal static class TurnsCommand
             }
         });
 
+        // ---- turns purge
+        var beforeOption = new Option<string?>("--before")
+        {
+            Description = "Only turns the vendor logged before this time, in UTC: an ISO date or date-time or how long ago (30d). Default: all of the tenant's turns.",
+        };
+        var textOnlyOption = new Option<bool>("--text-only")
+        {
+            Description = "Only clear the stored prompt text; keep the turns (user, mode, models, tokens). The least destructive option. "
+                + "Not permanent while Google can still return the prompt: a later pull stores it again.",
+        };
+        var yesOption = new Option<bool>("--yes") { Description = "Do not ask for confirmation" };
+        var purgeCommand = new Command(
+            "purge",
+            "Delete a tenant's stored turns, or with --text-only just clear their prompt text. Says how many turns are affected and asks "
+            + "for confirmation first. Deleting cannot be undone, though a later pull can read back whatever Google still holds (30 days).");
+        purgeCommand.Options.Add(tenantOption);
+        purgeCommand.Options.Add(vendorOption);
+        purgeCommand.Options.Add(beforeOption);
+        purgeCommand.Options.Add(textOnlyOption);
+        purgeCommand.Options.Add(yesOption);
+
+        purgeCommand.SetAction(async (parseResult, cancellationToken) =>
+        {
+            var tenantId = parseResult.GetValue(tenantOption)!;
+            var textOnly = parseResult.GetValue(textOnlyOption);
+            var (vendor, exit) = ResolveVendor(parseResult.GetValue(vendorOption));
+            if (vendor is null)
+            {
+                return exit;
+            }
+
+            using var scope = host.Services.CreateScope();
+            var repository = scope.ServiceProvider.GetRequiredService<ITurnRepository>();
+
+            try
+            {
+                DateTime? before = null;
+                if (!string.IsNullOrWhiteSpace(parseResult.GetValue(beforeOption)))
+                {
+                    before = TurnPullWindow.Parse(parseResult.GetValue(beforeOption)!, DateTime.UtcNow, "--before");
+                }
+
+                var count = await repository.CountForPurgeAsync(tenantId, vendor.Id, before, textOnly, cancellationToken);
+                var what = textOnly ? "clear the prompt text of" : "delete";
+                var scopeText = before is { } cutoff ? $" logged before {Utc(cutoff)} UTC" : string.Empty;
+                if (count == 0)
+                {
+                    AnsiConsole.MarkupLine(
+                        $"[bold]Meterist[/] — nothing to {what}: no matching turns{Markup.Escape(scopeText)} for [yellow]{Markup.Escape(tenantId)}[/] / {Markup.Escape(vendor.DisplayName)}.");
+                    return 0;
+                }
+
+                AnsiConsole.MarkupLine(
+                    $"[bold]Meterist[/] — this will {what} [yellow]{count}[/] turn(s){Markup.Escape(scopeText)} for [yellow]{Markup.Escape(tenantId)}[/] / "
+                    + $"{Markup.Escape(vendor.DisplayName)}." + (textOnly ? string.Empty : " It cannot be undone."));
+
+                if (!parseResult.GetValue(yesOption))
+                {
+                    if (Console.IsInputRedirected)
+                    {
+                        AnsiConsole.MarkupLine("[red]Not asking for confirmation because input is redirected. Nothing was changed; use --yes to go ahead.[/]");
+                        return 1;
+                    }
+
+                    if (!AnsiConsole.Confirm("Go ahead?", defaultValue: false))
+                    {
+                        AnsiConsole.MarkupLine("Nothing was changed.");
+                        return 0;
+                    }
+                }
+
+                var affected = await repository.PurgeAsync(tenantId, vendor.Id, before, textOnly, cancellationToken);
+                AnsiConsole.MarkupLine($"  {(textOnly ? "Cleared the prompt text of" : "Deleted")} {affected} turn(s).");
+                return 0;
+            }
+            catch (InvalidOperationException ex)
+            {
+                AnsiConsole.MarkupLine($"[red]{Markup.Escape(ex.Message)}[/]");
+                return 1;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                AnsiConsole.MarkupLine($"[red]The purge failed ({Markup.Escape(ex.GetType().Name)}); nothing more is shown because turn data is sensitive.[/]");
+                return 1;
+            }
+        });
+
         var turnsCommand = new Command("turns", "Assistant turns for the model-selection evaluation: which model answered which prompt (test tenants)");
         turnsCommand.Subcommands.Add(pullCommand);
         turnsCommand.Subcommands.Add(labelCommand);
         turnsCommand.Subcommands.Add(listCommand);
         turnsCommand.Subcommands.Add(exportCommand);
+        turnsCommand.Subcommands.Add(purgeCommand);
         return turnsCommand;
     }
 

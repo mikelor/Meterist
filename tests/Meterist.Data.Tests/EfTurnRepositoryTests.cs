@@ -441,4 +441,34 @@ public class EfTurnRepositoryTests : IDisposable
     public async Task SetRunLabel_RefusesABlankLabel(string label) =>
         await Assert.ThrowsAsync<ArgumentException>(
             () => _repository.SetRunLabelAsync("t1", Vendor, T0, T0.AddDays(1), null, label, TestContext.Current.CancellationToken));
+
+    [Fact]
+    public async Task CountForPurge_CountsExactlyWhatPurgeWouldAffect_ForEveryCombination()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await _repository.UpsertAsync("t1", Vendor,
+        [
+            Turn(trace: "old-text", at: T0, prompt: "synthetic prompt"),
+            Turn(trace: "old-notext", at: T0.AddMinutes(1), prompt: null),
+            Turn(trace: "new-text", at: T0.AddDays(2), prompt: "synthetic prompt"),
+        ], ct);
+        await _repository.UpsertAsync("t2", Vendor, [Turn(trace: "other", tenant: "t2")], ct);
+        await _repository.UpsertAsync("t1", VendorCatalog.ClaudeEnterprise.Id, [Turn(trace: "other-vendor", vendor: VendorCatalog.ClaudeEnterprise.Id)], ct);
+        var cutoff = T0.AddDays(1);
+
+        Assert.Equal(3, await _repository.CountForPurgeAsync("t1", Vendor, null, textOnly: false, ct));
+        Assert.Equal(2, await _repository.CountForPurgeAsync("t1", Vendor, null, textOnly: true, ct));
+        Assert.Equal(2, await _repository.CountForPurgeAsync("t1", Vendor, cutoff, textOnly: false, ct));
+        Assert.Equal(1, await _repository.CountForPurgeAsync("t1", Vendor, cutoff, textOnly: true, ct));
+        Assert.Equal(0, await _repository.CountForPurgeAsync("t3", Vendor, null, textOnly: false, ct));
+
+        // The count and the purge agree, and a text-only purge touches only the turns that had text.
+        Assert.Equal(1, await _repository.PurgeAsync("t1", Vendor, cutoff, textOnly: true, ct));
+        Assert.Equal(0, await _repository.CountForPurgeAsync("t1", Vendor, cutoff, textOnly: true, ct));
+        Assert.Equal(1, await _repository.CountForPurgeAsync("t1", Vendor, null, textOnly: true, ct));
+        Assert.Equal(3, await _repository.CountForPurgeAsync("t1", Vendor, null, textOnly: false, ct));
+        Assert.Equal(3, await _repository.PurgeAsync("t1", Vendor, null, textOnly: false, ct));
+        Assert.Single(await _repository.QueryAsync(new TurnQuery("t2", Vendor), ct));   // another tenant is untouched
+        Assert.Single(await _repository.QueryAsync(new TurnQuery("t1", VendorCatalog.ClaudeEnterprise.Id), ct));   // and so is another vendor
+    }
 }

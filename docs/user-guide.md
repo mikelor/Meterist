@@ -182,6 +182,21 @@ share.** Cells a spreadsheet could read as a formula (starting `=`, `+`, `-`, `@
 apostrophe so a prompt cannot run as one: the apostrophe stays visible in Excel and means a prompt that really begins with one of those
 characters (a bullet `- like this`) shows with a leading `'`, so strip it when matching prompts against a benchmark set. The console links are built when the file is written from the project in the tenant's credential; their URL forms are unverified.
 
+**Removing stored turns.** The database holds prompt text in plain form (DPAPI protects only the stored credential), so `turns purge` is how
+you remove it:
+
+```powershell
+dotnet run --project src/Meterist.Cli -- turns purge --tenant <your-tenant-id> --text-only
+dotnet run --project src/Meterist.Cli -- turns purge --tenant <your-tenant-id> --before 2026-12-01 --yes
+```
+
+It says how many turns are affected and asks for confirmation (`--yes` skips the question, and is needed when input is redirected). With
+`--text-only` it only clears the prompt text and keeps the turns (user, mode, models, tokens); without it, it deletes the turns and their
+steps, which cannot be undone. `--before` (UTC, the same forms as the other `turns` commands) limits it to turns Google logged before then.
+It never touches another tenant's turns. Clearing the text is not permanent while Google still holds the prompt: a later `turns pull` of
+that turn stores it again, so turn `PromptCapture` off in the credential if you do not want prompts stored. The same goes for the file
+and the database backups: purging does not remove prompts from an export you already wrote or from a copy of the database file.
+
 #### Which billing lines count, and the "not counted" warning
 
 A Google Cloud billing export is one big table of charges. Meterist decides what to
