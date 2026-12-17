@@ -82,7 +82,7 @@ public class GeminiAuditLogTests
         var root = body.RootElement;
         Assert.Equal("projects/proj-1", root.GetProperty("resourceNames")[0].GetString());
         Assert.Equal("timestamp asc", root.GetProperty("orderBy").GetString());
-        Assert.Equal(500, root.GetProperty("pageSize").GetInt32());
+        Assert.Equal(100, root.GetProperty("pageSize").GetInt32());
         var filter = root.GetProperty("filter").GetString()!;
         Assert.Contains("logName=\"projects/proj-1/logs/discoveryengine.googleapis.com%2Fgemini_enterprise_user_activity\"", filter);
         Assert.Contains("jsonPayload.logMetadata.methodName=\"StreamAssist\"", filter);
@@ -151,7 +151,7 @@ public class GeminiAuditLogTests
     }
 
     [Fact]
-    public void TryMap_JoinsTextParts_AcceptsAPlainQueryString_AndTreatsMissingTextAsElided()
+    public void TryMap_JoinsTextParts_AcceptsAPlainQueryString_AndOnlyTheExactPlaceholderMeansElided()
     {
         static AuditTurnEntry? Map(string query) => HttpGeminiAuditLogRepository.TryMap(
             JsonDocument.Parse($$"""
@@ -164,8 +164,27 @@ public class GeminiAuditLogTests
         Assert.Equal("one\ntwo", Map("""{ "parts": [ { "text": "one" }, { "inlineData": {} }, { "text": "two" } ] }""")!.PromptText);
         Assert.Equal("plain", Map("""{ "text": "plain" }""")!.PromptText);
         Assert.Equal("bare", Map("\"bare\"")!.PromptText);
-        Assert.True(Map("""{ "parts": [ { "inlineData": {} } ] }""")!.ContentElided);
-        Assert.True(Map("null")!.ContentElided);
+
+        // The placeholder, exactly, means content logging is off.
+        var elided = Map("""{ "parts": [ { "text": "<elided>" } ] }""")!;
+        Assert.Null(elided.PromptText);
+        Assert.True(elided.ContentElided);
+        Assert.True(Map("\"  <elided>  \"")!.ContentElided);
+
+        // A prompt that merely mentions it, or has one elided part among real ones, is a prompt.
+        var mention = Map("""{ "parts": [ { "text": "what does <elided> mean?" } ] }""")!;
+        Assert.Equal("what does <elided> mean?", mention.PromptText);
+        Assert.False(mention.ContentElided);
+        var mixed = Map("""{ "parts": [ { "text": "<elided>" }, { "text": "real" } ] }""")!;
+        Assert.Equal("real", mixed.PromptText);
+        Assert.False(mixed.ContentElided);
+
+        // No text at all is no prompt, which is not the same as elided.
+        var none = Map("""{ "parts": [ { "inlineData": {} } ] }""")!;
+        Assert.Null(none.PromptText);
+        Assert.False(none.ContentElided);
+        Assert.False(Map("null")!.ContentElided);
+        Assert.Null(Map("null")!.PromptText);
     }
 
     [Fact]
@@ -212,7 +231,91 @@ public class GeminiAuditLogTests
         var result = await Repository(server).ListTurnEntriesAsync(Credential(), From, To, TestContext.Current.CancellationToken);
 
         Assert.Equal(["trace-1", "trace-2"], result.Entries.Select(e => e.TraceId));
-        Assert.Equal(2, server.LogEntries.Count());
+        var requests = server.LogEntries.Select(e => JsonDocument.Parse(e.RequestMessage!.Body!).RootElement).ToList();
+        Assert.Equal(2, requests.Count);
+        foreach (var name in new[] { "filter", "orderBy", "resourceNames", "pageSize" })
+        {
+            Assert.Equal(requests[0].GetProperty(name).ToString(), requests[1].GetProperty(name).ToString());   // the same query is repeated with the token
+        }
+    }
+
+    [Fact]
+    public async Task Read_AnEmptyPageThatCarriesAToken_KeepsGoing()
+    {
+        using var server = WireMockServer.Start();
+        server.Given(Request.Create().WithPath("/v2/entries:list").UsingPost().WithBody(b => b != null && !b.Contains("pageToken")))
+            .RespondWith(Json("""{ "nextPageToken": "PAGE_TOKEN_2" }"""));
+        server.Given(Request.Create().WithPath("/v2/entries:list").UsingPost().WithBody(b => b != null && b.Contains("pageToken")))
+            .RespondWith(Json(Page(Entry("trace-2"))));
+
+        var result = await Repository(server).ListTurnEntriesAsync(Credential(), From, To, TestContext.Current.CancellationToken);
+
+        Assert.Equal(["trace-2"], result.Entries.Select(e => e.TraceId));
+    }
+
+    [Fact]
+    public async Task Read_AJsonPayloadThatIsNotAnObject_OrATraceThatIsNotAString_IsSkippedNotFatal()
+    {
+        using var server = WireMockServer.Start();
+        var stringPayload = """{ "timestamp": "2026-12-01T10:00:00Z", "trace": "t-a", "jsonPayload": "text" }""";
+        var numberTrace = """{ "timestamp": "2026-12-01T10:00:00Z", "trace": 5, "jsonPayload": {} }""";
+        Respond(server, Page(Entry("trace-ok") + "," + stringPayload + "," + numberTrace));
+
+        var result = await Repository(server).ListTurnEntriesAsync(Credential(), From, To, TestContext.Current.CancellationToken);
+
+        Assert.Equal(["trace-ok"], result.Entries.Select(e => e.TraceId));
+        Assert.Equal(2, result.SkippedEntries);
+    }
+
+    [Fact]
+    public async Task Read_ATooManyRequestsAnswer_ThrowsRatherThanReturningAPartialWindow()
+    {
+        using var server = WireMockServer.Start();
+        server.Given(Request.Create().WithPath("/v2/entries:list").UsingPost()).RespondWith(Response.Create().WithStatusCode(429));
+
+        await Assert.ThrowsAsync<HttpRequestException>(
+            () => Repository(server).ListTurnEntriesAsync(Credential(), From, To, TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task Read_AWindowInLocalOrUnspecifiedKind_IsSentAsUtc()
+    {
+        using var server = WireMockServer.Start();
+        Respond(server, Page(Entry()));
+        var unspecified = DateTime.SpecifyKind(From, DateTimeKind.Unspecified);
+        var local = DateTime.SpecifyKind(TimeZoneInfo.ConvertTimeFromUtc(To, TimeZoneInfo.Local), DateTimeKind.Local);
+
+        await Repository(server).ListTurnEntriesAsync(Credential(), unspecified, local, TestContext.Current.CancellationToken);
+
+        using var body = JsonDocument.Parse(Assert.Single(server.LogEntries).RequestMessage!.Body!);
+        var filter = body.RootElement.GetProperty("filter").GetString()!;
+        Assert.Contains("timestamp>=\"2026-12-01T00:00:00.0000000Z\"", filter);
+        Assert.Contains("timestamp<\"2026-12-02T00:00:00.0000000Z\"", filter);
+    }
+
+    [Fact]
+    public async Task Read_ACancelledToken_StopsTheRead()
+    {
+        using var server = WireMockServer.Start();
+        Respond(server, Page(Entry()));
+        using var cts = new CancellationTokenSource();
+        await cts.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => Repository(server).ListTurnEntriesAsync(Credential(), From, To, cts.Token));
+    }
+
+    [Fact]
+    public async Task Read_ABodyThatFailsToParse_NeverEchoesAPromptFromIt()
+    {
+        using var server = WireMockServer.Start();
+        Respond(server, "{ \"entries\": [ { \"jsonPayload\": { \"request\": { \"query\": \"" + PromptSentinel + "\" ");   // truncated JSON
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => Repository(server).ListTurnEntriesAsync(Credential(capture: true), From, To, TestContext.Current.CancellationToken));
+
+        Assert.DoesNotContain(PromptSentinel, error.Message, StringComparison.Ordinal);
+        Assert.Null(error.InnerException);
     }
 
     [Fact]

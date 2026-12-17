@@ -1030,12 +1030,16 @@ in this log has that form, and whether the parsed subject equals the roster's `u
 (issue #131).
 
 **The read client (issue #123).** `HttpGeminiAuditLogRepository` POSTs `https://logging.googleapis.com/v2/entries:list` with
-`resourceNames` of the project, `orderBy` `timestamp asc`, `pageSize` 500 and a filter of the log name, `methodName="StreamAssist"`,
+`resourceNames` of the project, `orderBy` `timestamp asc`, `pageSize` 100 (small, because each entry can carry the prompt and the response) and a filter of the log name, `methodName="StreamAssist"`,
 `jsonPayload.request.name:"/engines/<app>/"` and the window, over at most 30 days, following `nextPageToken` and refusing a
 repeated or blank token, an unreadable body or any error status rather than return a partial window. It copies out an allowlist
 (time, entry ID, trace, app, user principal, selection mode, model, requested model, answer state, session ID read from
 `response.answer.name`'s `/sessions/<id>` segment, which is unverified) and the prompt only when `PromptCapture` is on; it never
-reads `serviceTextReply`. An entry without a usable trace ID or time is counted and skipped. It has not run against a live project.
+reads `serviceTextReply`. An entry without a usable trace ID or time is counted and skipped; with capture on, the placeholder
+`<elided>` (exactly) sets a flag, and an entry with no text at all is a null prompt, not flagged. Retries and timeouts come from the
+standard resilience handler in ServiceDefaults; whether its retry honours a 429's `Retry-After` is **unverified**, and so is whether
+Cloud Logging's `fields` partial-response parameter could keep `serviceTextReply` off the wire (to look at in issue #131). It has
+not run against a live project.
 
 **Credential settings (issue #122).** Turn capture reads `DiscoveryEngineProjectId` and `DiscoveryEngineLocation` (shared with the
 licence roster) plus two optional fields in the stored credential: `AppId` (the engine id; absent means no turn capture) and

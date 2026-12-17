@@ -31,7 +31,8 @@ public sealed partial class HttpGeminiAuditLogRepository : IGeminiAuditLogReposi
     /// <summary>Traces and default-bucket logs are kept 30 days, so a wider window could not be read anyway.</summary>
     public static readonly TimeSpan MaxWindow = TimeSpan.FromDays(30);
 
-    private const int PageSize = 500;
+    // Each entry can carry the prompt and the response, so pages are kept small enough to arrive inside the standard resilience handler's attempt timeout.
+    private const int PageSize = 100;
 
     // Backstop against a token loop. Reaching it throws rather than returning what was read so far.
     private const int MaxPages = 2000;
@@ -206,15 +207,7 @@ public sealed partial class HttpGeminiAuditLogRepository : IGeminiAuditLogReposi
         var elided = false;
         if (capturePrompt)
         {
-            var text = ReadPrompt(payload);
-            if (string.IsNullOrWhiteSpace(text) || text.Contains(ElidedMarker, StringComparison.Ordinal))
-            {
-                elided = true;
-            }
-            else
-            {
-                prompt = text;
-            }
+            (prompt, elided) = ReadPrompt(payload);
         }
 
         return new AuditTurnEntry
@@ -280,44 +273,54 @@ public sealed partial class HttpGeminiAuditLogRepository : IGeminiAuditLogReposi
         };
     }
 
-    // The prompt is the joined text parts, falling back to a plain text field, and the query can also be a bare string.
-    private static string? ReadPrompt(JsonElement payload)
+    // The prompt is the joined text parts, falling back to a plain text field, and the query can also be a bare string. A text
+    // that is exactly the placeholder means content logging is off: that part is dropped, and if nothing else is left the entry
+    // is flagged as elided. A query with no text at all is simply no prompt (null, not elided).
+    private static (string? Text, bool Elided) ReadPrompt(JsonElement payload)
     {
         if (!payload.TryGetProperty("request", out var request) || request.ValueKind != JsonValueKind.Object
             || !request.TryGetProperty("query", out var query))
         {
-            return null;
+            return (null, false);
         }
 
+        var texts = new List<string>();
         if (query.ValueKind == JsonValueKind.String)
         {
-            return query.GetString();
-        }
-
-        if (query.ValueKind != JsonValueKind.Object)
-        {
-            return null;
-        }
-
-        if (query.TryGetProperty("parts", out var parts) && parts.ValueKind == JsonValueKind.Array)
-        {
-            var texts = new List<string>();
-            foreach (var part in parts.EnumerateArray())
+            if (query.GetString() is { } bare)
             {
-                if (part.ValueKind == JsonValueKind.Object && Str(part, "text") is { Length: > 0 } text)
+                texts.Add(bare);
+            }
+        }
+        else if (query.ValueKind == JsonValueKind.Object)
+        {
+            if (query.TryGetProperty("parts", out var parts) && parts.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var part in parts.EnumerateArray())
                 {
-                    texts.Add(text);
+                    if (part.ValueKind == JsonValueKind.Object && Str(part, "text") is { } text)
+                    {
+                        texts.Add(text);
+                    }
                 }
             }
 
-            if (texts.Count > 0)
+            if (texts.Count == 0 && Str(query, "text") is { } plain)
             {
-                return string.Join('\n', texts);
+                texts.Add(plain);
             }
         }
 
-        return Str(query, "text");
+        var real = texts.Where(t => !string.IsNullOrWhiteSpace(t) && !IsElided(t)).ToList();
+        if (real.Count > 0)
+        {
+            return (string.Join('\n', real), false);
+        }
+
+        return (null, texts.Any(IsElided));
     }
+
+    private static bool IsElided(string text) => string.Equals(text.Trim(), ElidedMarker, StringComparison.Ordinal);
 
     // Follows a path of object properties and returns the string at the end, or null if any step is missing or not a string.
     private static string? Str(JsonElement element, params string[] path)
@@ -347,8 +350,8 @@ public sealed partial class HttpGeminiAuditLogRepository : IGeminiAuditLogReposi
         {
             throw new InvalidOperationException(
                 $"The Cloud Logging read returned {(int)response.StatusCode}. The service account needs to be able to read the "
-                + "project's logs (Logs Viewer, roles/logging.viewer, per Google's usage-audit page; unverified for this log), and "
-                + "the Cloud Logging API must be enabled there.");
+                + "project's logs (Logs Viewer, roles/logging.viewer, per Google's usage-audit page; unverified for this log), "
+                + "the Cloud Logging API must be enabled there, and the access token must not have expired during a long read.");
         }
 
         if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.BadRequest)

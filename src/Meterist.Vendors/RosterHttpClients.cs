@@ -1,6 +1,7 @@
 using Meterist.Vendors.ChatGptEnterprise;
 using Meterist.Vendors.ClaudeEnterprise;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Meterist.Vendors;
 
@@ -67,7 +68,7 @@ public static class RosterHttpClients
     /// </summary>
     public static IServiceCollection AddGeminiUserLicenseHttpClient(this IServiceCollection services)
     {
-        services.AddSingleton<GeminiEnterprise.IGeminiAccessTokenProvider, GeminiEnterprise.ServiceAccountAccessTokenProvider>();
+        services.TryAddSingleton<GeminiEnterprise.IGeminiAccessTokenProvider, GeminiEnterprise.ServiceAccountAccessTokenProvider>();
         services
             .AddHttpClient<GeminiEnterprise.IGeminiUserLicenseRepository, GeminiEnterprise.HttpGeminiUserLicenseRepository>()
             .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
@@ -83,7 +84,7 @@ public static class RosterHttpClients
     /// </summary>
     public static IServiceCollection AddGeminiAuditLogHttpClient(this IServiceCollection services)
     {
-        services.AddSingleton<GeminiEnterprise.IGeminiAccessTokenProvider, GeminiEnterprise.ServiceAccountAccessTokenProvider>();
+        services.TryAddSingleton<GeminiEnterprise.IGeminiAccessTokenProvider, GeminiEnterprise.ServiceAccountAccessTokenProvider>();
         services
             .AddHttpClient<GeminiEnterprise.IGeminiAuditLogRepository, GeminiEnterprise.HttpGeminiAuditLogRepository>(client =>
             {

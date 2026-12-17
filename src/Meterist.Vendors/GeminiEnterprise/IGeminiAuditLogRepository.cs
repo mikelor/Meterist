@@ -43,8 +43,9 @@ public sealed class AuditTurnEntry
     public string? PromptText { get; init; }
 
     /// <summary>
-    /// True when capture is on but the log holds a placeholder instead of the prompt, which means content logging is off for
-    /// the app. Always false when capture is off, because the prompt is not looked at then.
+    /// True when capture is on and the log holds the placeholder (exactly <c>&lt;elided&gt;</c>) instead of the prompt, which means
+    /// content logging is off for the app. Always false when capture is off, because the prompt is not looked at then. With
+    /// capture on, a null <see cref="PromptText"/> that is not flagged means the entry carried no text at all.
     /// </summary>
     public bool ContentElided { get; init; }
 }
