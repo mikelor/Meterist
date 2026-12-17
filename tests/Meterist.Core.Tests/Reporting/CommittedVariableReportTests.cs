@@ -28,9 +28,25 @@ public class CommittedVariableReportTests
         Assert.Equal(["$100.00", "$100.00", "$100.00", "$300.00"], RowFigures(table, "Claude Enterprise"));   // variable only
         Assert.Equal(["$50.00", "$50.00", "$50.00", "$150.00"], RowFigures(table, "Claude API Platform"));
         Assert.Equal(["$150.00", "$150.00", "$150.00", "$450.00"], RowFigures(table, "Total variable spend"));
-        Assert.Equal(["$70.00", "$70.00", "$70.00", "$210.00"], RowFigures(table, "Committed (seat licences)"));
+        Assert.Equal(["$70.00", "$70.00", "$70.00", "$210.00"], RowFigures(table, "Claude Enterprise seats"));   // one row per vendor with a seat charge
+        Assert.DoesNotContain("Claude API Platform seats", table);   // usage only: no seat row
+        Assert.Equal(["$70.00", "$70.00", "$70.00", "$210.00"], RowFigures(table, "Total committed (seat licences)"));
         Assert.Equal(["$220.00", "$220.00", "$220.00", "$660.00"], RowFigures(table, "Total weekly spend"));   // 150 + 70, per column
         Assert.DoesNotContain("seat $", table);   // no more "seat + usage" captions in the cells
+    }
+
+    [Fact]
+    public void TheWeeklyTable_ListsEachVendorsSeatChargeSeparately_AndTheTotalCommittedRowSumsThem()
+    {
+        var claude = Vendor(VendorCatalog.ClaudeEnterprise, Weeks([70m, 70m, 70m], [100m, 100m, 100m]));
+        var chatGpt = Vendor(VendorCatalog.ChatGptEnterprise, Weeks([30m, 30m, 30m], [10m, 10m, 10m]));
+        var gemini = Vendor(VendorCatalog.GeminiEnterprise, Weeks([5m, 5m, 5m], [0m, 0m, 0m]));
+        var table = Section(Render(ThreeWeeks, Tenant(claude, chatGpt, gemini)), "Weekly spend by vendor");
+
+        Assert.Equal(["$70.00", "$70.00", "$70.00", "$210.00"], RowFigures(table, "Claude Enterprise seats"));
+        Assert.Equal(["$30.00", "$30.00", "$30.00", "$90.00"], RowFigures(table, "ChatGPT Enterprise seats"));
+        Assert.Equal(["$5.00", "$5.00", "$5.00", "$15.00"], RowFigures(table, "Gemini Enterprise seats"));
+        Assert.Equal(["$105.00", "$105.00", "$105.00", "$315.00"], RowFigures(table, "Total committed (seat licences)"));   // 70 + 30 + 5
     }
 
     [Fact]
@@ -60,7 +76,8 @@ public class CommittedVariableReportTests
         var table = Section(html, "Monthly spend by vendor");
 
         Assert.Equal(["$500.00", "$300.00", "$800.00"], RowFigures(table, "Claude Enterprise"));
-        Assert.Equal(["$31.00", "$31.00", "$62.00"], RowFigures(table, "Committed (seat licences)"));
+        Assert.Equal(["$31.00", "$31.00", "$62.00"], RowFigures(table, "Claude Enterprise seats"));
+        Assert.Equal(["$31.00", "$31.00", "$62.00"], RowFigures(table, "Total committed (seat licences)"));
         Assert.Equal(["$531.00", "$331.00", "$862.00"], RowFigures(table, "Total monthly spend"));
     }
 

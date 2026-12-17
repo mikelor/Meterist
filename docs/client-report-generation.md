@@ -44,8 +44,9 @@ dotnet run --project src/Meterist.Cli -- report generate --tenant <tenant-id> --
   most points to average and trend over (a trend over five monthly points means little, and a year has none), and so the
   projection figures are identical across `--period` values. The manifest and the report-to-report comparison also stay
   weekly, so a monthly report can be compared with a weekly one. A footnote says so.
-- The vendor rows show **variable** spend and the seat licence charges sit in one **Committed (seat licences)** row (see
-  section 7 below); the grouping applies to both.
+- The vendor rows show **variable** spend. The seat licence charges follow as one row per vendor that has them
+  (for example "Claude Enterprise seats") and a **Total committed (seat licences)** row (see section 7 below); the
+  grouping applies to all of them.
 - Seat charges are accrued daily, and a note under the table says so. An annual seat charge is its annual price divided by
   the days in the year, so a shorter period shows a slightly lower seat figure (a 30-day month against a 31-day month); a
   monthly seat charge is its monthly price divided by the days in that month, so every full month shows the same figure.
@@ -152,7 +153,9 @@ bundled into one page:
    one (see `docs/vnext-contract-model.md`).
 7. **Weekly spend by vendor** — per tenant, Wednesday-to-Tuesday weekly
    buckets. The vendor rows show **variable** spend (usage and overage); the
-   seat licence charges are summed into one **Committed (seat licences)** row,
+   seat licence charges are listed per vendor below them (one "… seats" row for
+   each vendor that has a seat charge; Claude API Platform, which is usage
+   only, has none) and summed into a **Total committed (seat licences)** row,
    and the total row is the two added, so it still equals the gross spend. A week cut short by where the report starts or ends (a short first
    week, or a trailing week that hasn't fully elapsed) is marked with an asterisk and explained beneath the table.
    With `--period month`, `quarter` or `year` the table is grouped by that calendar period instead (see
