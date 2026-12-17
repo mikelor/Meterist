@@ -62,6 +62,16 @@ public class GeminiTurnSettingsTests
     }
 
     [Fact]
+    public void PromptCaptureOn_WithoutAnAppId_StillMeansNoTurnSettings()
+    {
+        var credential = JsonSerializer.Deserialize<GeminiCredential>(
+            """{ "ServiceAccountJson": "x", "BillingProjectId": "b", "BillingDatasetId": "d", "BillingTableId": "t", "DiscoveryEngineProjectId": "proj-1", "PromptCapture": true }""")!;
+
+        Assert.True(credential.PromptCapture);
+        Assert.False(credential.HasTurnSettings);
+    }
+
+    [Fact]
     public void TurnSettings_NeedTheProjectThatOwnsTheApp()
     {
         var credential = new GeminiCredential
@@ -89,6 +99,10 @@ public class GeminiTurnSettingsTests
     [InlineData("a\"b")]
     [InlineData("a b\" OR \"1\"=\"1")]
     [InlineData("app?x=1")]
+    [InlineData("abc\n")]
+    [InlineData("abc\r\n")]
+    [InlineData("\u0661abc")]
+    [InlineData("abc\u0661")]
     public void RequireSafe_RefusesAnythingThatCouldChangeAUrlPathOrAFilter(string? id)
     {
         var error = Assert.Throws<InvalidOperationException>(() => GeminiIdentifiers.RequireSafe(id, "AppId"));

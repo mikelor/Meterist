@@ -21,6 +21,7 @@ public static partial class GeminiIdentifiers
         return value;
     }
 
-    [GeneratedRegex("^[A-Za-z0-9][A-Za-z0-9_.:-]*$")]
+    // \z, not $: $ also matches before a final newline, which would let "id\n" through.
+    [GeneratedRegex("^[A-Za-z0-9][A-Za-z0-9_.:-]*\\z")]
     private static partial Regex SafeId();
 }

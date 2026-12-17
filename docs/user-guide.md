@@ -141,8 +141,8 @@ $credential = @{
 `PromptCapture` is **off by default and must only ever be turned on for a test tenant**: with it on, Meterist stores the text of
 every prompt it reads for that app, in the database in plain form (DPAPI protects only the credential). With it off, turns are
 still captured but no prompt text is kept. Response text is never stored either way. A credential without `AppId` simply has no
-turn capture. The settings are validated before any request is built: the project, location and app id may only contain letters,
-digits and `_ . : -`.
+turn capture. The turn clients (issues #123 and #124) will refuse a project, location or app id with anything but letters, digits and
+`_ . : -` before building a request, as the licence roster already does for its ids.
 
 #### Which billing lines count, and the "not counted" warning
 
