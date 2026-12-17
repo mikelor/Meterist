@@ -123,6 +123,13 @@ public class TurnPullWindowTests
     }
 
     [Fact]
+    public void ADateAtTheStartOfTime_IsRefusedAsAWindow_NotACrash()
+    {
+        Assert.Throws<InvalidOperationException>(() => TurnPullWindow.ResolveForQuery(null, "0001-01-01", Now));
+        Assert.Throws<InvalidOperationException>(() => TurnPullWindow.ResolveForPull(null, "0001-01-01", Now));
+    }
+
+    [Fact]
     public void ResolveForStored_NeedsBothEnds_AndAllowsAnyAge()
     {
         Assert.Contains("Both --since and --until", Assert.Throws<InvalidOperationException>(() => TurnPullWindow.ResolveForStored("1d", null, Now)).Message);
@@ -132,5 +139,15 @@ public class TurnPullWindowTests
 
         Assert.Equal((new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc), new DateTime(2026, 6, 1, 0, 0, 0, DateTimeKind.Utc)), (since, until));
         Assert.Contains("after its start", Assert.Throws<InvalidOperationException>(() => TurnPullWindow.ResolveForStored("2026-02-01", "2026-01-01", Now)).Message);
+    }
+
+    [Fact]
+    public void ResolveForQuery_DefaultsTo24Hours_AllowsAnyAge_AndRefusesAnEmptyWindow()
+    {
+        Assert.Equal((Now.AddHours(-24), Now), TurnPullWindow.ResolveForQuery(null, null, Now));
+        Assert.Equal((new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc), Now), TurnPullWindow.ResolveForQuery("2026-01-01", null, Now));   // far beyond 30 days: stored data
+        Assert.Equal((Now.AddDays(-100), Now.AddDays(-90)), TurnPullWindow.ResolveForQuery("100d", "90d", Now));
+        Assert.Contains("after its start", Assert.Throws<InvalidOperationException>(() => TurnPullWindow.ResolveForQuery("1d", "2d", Now)).Message);
+        Assert.StartsWith("--until is not a time", Assert.Throws<InvalidOperationException>(() => TurnPullWindow.ResolveForQuery(null, "soon", Now)).Message);
     }
 }

@@ -1,8 +1,12 @@
 using System.CommandLine;
 using System.Globalization;
 using Meterist.Core.Extraction;
+using Meterist.Core.Models;
 using Meterist.Core.Persistence;
+using Meterist.Core.Reporting;
+using Meterist.Core.Secrets;
 using Meterist.Core.Vendors;
+using Meterist.Vendors.GeminiEnterprise;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Spectre.Console;
@@ -164,9 +168,198 @@ internal static class TurnsCommand
             }
         });
 
+        // ---- shared filters for reading stored turns (list, export)
+        var readSinceOption = new Option<string?>("--since")
+        {
+            Description = "Start of the turns to show, by the time the vendor logged them, in UTC: an ISO date or date-time or how long ago "
+                + "(24h, 7d). Default: 24 hours before --until. Any age: the turns are already stored.",
+        };
+        var readUntilOption = new Option<string?>("--until") { Description = "End of the turns to show, in UTC, in the same forms. Default now." };
+        var readUserOption = new Option<string?>("--user") { Description = "Only this user's turns (the user id as stored, a lowercased email)" };
+        var readLabelOption = new Option<string?>("--run-label") { Description = "Only turns with this run label" };
+
+        static TurnQuery BuildQuery(string tenantId, VendorIdentity vendor, ParseResult parseResult,
+            Option<string?> since, Option<string?> until, Option<string?> user, Option<string?> label)
+        {
+            var (start, end) = TurnPullWindow.ResolveForQuery(parseResult.GetValue(since), parseResult.GetValue(until), DateTime.UtcNow);
+            return new TurnQuery(tenantId, vendor.Id, start, end, parseResult.GetValue(user)?.Trim().ToLowerInvariant(), parseResult.GetValue(label)?.Trim());
+        }
+
+        // ---- turns list
+        var limitOption = new Option<int>("--limit")
+        {
+            Description = "Show at most this many turns (the newest). Default 200.",
+            DefaultValueFactory = _ => 200,
+        };
+        var listCommand = new Command(
+            "list",
+            "Show stored turns in a table: when, who, the mode, the model the log recorded, the models that actually ran, calls, tokens and "
+            + "time. Never shows a prompt: use turns export for those.");
+        listCommand.Options.Add(tenantOption);
+        listCommand.Options.Add(vendorOption);
+        listCommand.Options.Add(readSinceOption);
+        listCommand.Options.Add(readUntilOption);
+        listCommand.Options.Add(readUserOption);
+        listCommand.Options.Add(readLabelOption);
+        listCommand.Options.Add(limitOption);
+
+        listCommand.SetAction(async (parseResult, cancellationToken) =>
+        {
+            var tenantId = parseResult.GetValue(tenantOption)!;
+            var (vendor, exit) = ResolveVendor(parseResult.GetValue(vendorOption));
+            if (vendor is null)
+            {
+                return exit;
+            }
+
+            using var scope = host.Services.CreateScope();
+            var repository = scope.ServiceProvider.GetRequiredService<ITurnRepository>();
+
+            try
+            {
+                var query = BuildQuery(tenantId, vendor, parseResult, readSinceOption, readUntilOption, readUserOption, readLabelOption);
+                var limit = parseResult.GetValue(limitOption);
+                if (limit < 1)
+                {
+                    AnsiConsole.MarkupLine("[red]--limit must be 1 or more.[/]");
+                    return 1;
+                }
+
+                var turns = await repository.QueryAsync(query, cancellationToken);
+                WriteList(turns, tenantId, vendor, query, limit);
+                return 0;
+            }
+            catch (InvalidOperationException ex)
+            {
+                AnsiConsole.MarkupLine($"[red]{Markup.Escape(ex.Message)}[/]");
+                return 1;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                AnsiConsole.MarkupLine($"[red]The list failed ({Markup.Escape(ex.GetType().Name)}); nothing more is shown because turn data is sensitive.[/]");
+                return 1;
+            }
+        });
+
+        // ---- turns export
+        var outOption = new Option<string?>("--out")
+        {
+            Description = "CSV file to write. Default: artifacts/turns-<tenant>-<date and time>.csv (artifacts/ is not committed to git).",
+        };
+        var noPromptsOption = new Option<bool>("--no-prompts")
+        {
+            Description = "Leave the prompt column empty even where prompt text is stored",
+        };
+        var noLinksOption = new Option<bool>("--no-links")
+        {
+            Description = "Leave out the links to the raw trace and log entry in the vendor's console",
+        };
+        var forceOption = new Option<bool>("--force") { Description = "Overwrite the file if it already exists" };
+        var exportCommand = new Command(
+            "export",
+            "Write stored turns to a CSV file for evaluators: time, user, mode, models, tokens, duration, the model chain and steps, the prompt "
+            + "text where it was stored, and links to the raw trace and log entry. The file holds user identities and prompts: keep it out of "
+            + "anything you commit or share.");
+        exportCommand.Options.Add(tenantOption);
+        exportCommand.Options.Add(vendorOption);
+        exportCommand.Options.Add(readSinceOption);
+        exportCommand.Options.Add(readUntilOption);
+        exportCommand.Options.Add(readUserOption);
+        exportCommand.Options.Add(readLabelOption);
+        exportCommand.Options.Add(outOption);
+        exportCommand.Options.Add(noPromptsOption);
+        exportCommand.Options.Add(noLinksOption);
+        exportCommand.Options.Add(forceOption);
+
+        exportCommand.SetAction(async (parseResult, cancellationToken) =>
+        {
+            var tenantId = parseResult.GetValue(tenantOption)!;
+            var (vendor, exit) = ResolveVendor(parseResult.GetValue(vendorOption));
+            if (vendor is null)
+            {
+                return exit;
+            }
+
+            using var scope = host.Services.CreateScope();
+            var repository = scope.ServiceProvider.GetRequiredService<ITurnRepository>();
+
+            try
+            {
+                var query = BuildQuery(tenantId, vendor, parseResult, readSinceOption, readUntilOption, readUserOption, readLabelOption);
+                var path = parseResult.GetValue(outOption);
+                if (string.IsNullOrWhiteSpace(path))
+                {
+                    path = Path.Combine("artifacts", $"turns-{SafeFileName(tenantId)}-{DateTime.UtcNow:yyyyMMdd-HHmm}.csv");
+                }
+
+                var force = parseResult.GetValue(forceOption);
+                if (File.Exists(path) && !force)
+                {
+                    AnsiConsole.MarkupLine($"[red]{Markup.Escape(Path.GetFullPath(path))} already exists.[/] Use --force to overwrite it or --out for another file.");
+                    return 1;
+                }
+
+                var turns = await repository.QueryAsync(query, cancellationToken);
+
+                // Links need the project, which is in the tenant's credential and not on the turn.
+                string? project = null;
+                var linksNote = string.Empty;
+                if (!parseResult.GetValue(noLinksOption) && vendor.Id == VendorCatalog.GeminiEnterprise.Id)
+                {
+                    try
+                    {
+                        var credential = await GeminiCredentialLoader.LoadAsync(
+                            scope.ServiceProvider.GetRequiredService<ISecretStore>(), tenantId, cancellationToken);
+                        project = GeminiIdentifiers.IsSafe(credential.DiscoveryEngineProjectId) ? credential.DiscoveryEngineProjectId : null;
+                        if (project is null)
+                        {
+                            linksNote = " The credential has no usable DiscoveryEngineProjectId, so the file has no console links.";
+                        }
+                    }
+                    catch (Exception ex) when (ex is InvalidOperationException or System.Security.Cryptography.CryptographicException or IOException)
+                    {
+                        linksNote = " The credential could not be read, so the file has no console links.";
+                    }
+                }
+
+                var options = new TurnCsvOptions
+                {
+                    IncludePrompts = !parseResult.GetValue(noPromptsOption),
+                    TraceLink = project is null ? null : t => GeminiConsoleLinks.TraceUrl(project, t.TraceId),
+                    LogLink = project is null ? null : t => GeminiConsoleLinks.LogEntryUrl(project, t.LogInsertId, t.OccurredAt),
+                };
+
+                // Written to a temporary file and moved into place, so a failure never leaves a partial file that may hold prompts.
+                var (fullPath, written) = TurnExportFile.Write(path, force, turns, options);
+
+                var withPrompts = options.IncludePrompts ? turns.Count(t => !string.IsNullOrEmpty(t.PromptText)) : 0;
+                AnsiConsole.MarkupLine(
+                    $"[bold]Meterist[/] — wrote {written} turn(s) for [yellow]{Markup.Escape(tenantId)}[/] / {Markup.Escape(vendor.DisplayName)}, "
+                    + $"{Utc(query.Since!.Value)} to {Utc(query.Until!.Value)} UTC, to {Markup.Escape(fullPath)}.");
+                AnsiConsole.MarkupLine(
+                    $"  [yellow]The file holds user identities{(withPrompts > 0 ? $" and the prompt text of {withPrompts} turn(s)" : string.Empty)}: keep it out of "
+                    + $"anything you commit or share.[/]{Markup.Escape(linksNote)}");
+                return 0;
+            }
+            catch (InvalidOperationException ex)
+            {
+                AnsiConsole.MarkupLine($"[red]{Markup.Escape(ex.Message)}[/]");
+                return 1;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // Something unvetted (the database, the file system, a bad --out): only its type is shown, because what it carries is
+                // not known to be free of turn data.
+                AnsiConsole.MarkupLine($"[red]The export failed ({Markup.Escape(ex.GetType().Name)}); nothing more is shown because turn data is sensitive. Check the path and its permissions.[/]");
+                return 1;
+            }
+        });
+
         var turnsCommand = new Command("turns", "Assistant turns for the model-selection evaluation: which model answered which prompt (test tenants)");
         turnsCommand.Subcommands.Add(pullCommand);
         turnsCommand.Subcommands.Add(labelCommand);
+        turnsCommand.Subcommands.Add(listCommand);
+        turnsCommand.Subcommands.Add(exportCommand);
         return turnsCommand;
     }
 
@@ -205,6 +398,53 @@ internal static class TurnsCommand
             AnsiConsole.MarkupLine($"  [yellow]Warning:[/] {Markup.Escape(warning)}");
         }
     }
+
+    // Counts and model names only: never a prompt. The user is the operator's own data and is shown, as in the other per-user views.
+    private static void WriteList(IReadOnlyList<AssistantTurn> turns, string tenantId, VendorIdentity vendor, TurnQuery query, int limit)
+    {
+        AnsiConsole.MarkupLine(
+            $"[bold]Meterist[/] — turns for [yellow]{Markup.Escape(tenantId)}[/] / {Markup.Escape(vendor.DisplayName)}, "
+            + $"{Utc(query.Since!.Value)} to {Utc(query.Until!.Value)} UTC");
+        if (turns.Count == 0)
+        {
+            AnsiConsole.MarkupLine("[yellow]No turns are stored for this window.[/] Run turns pull first, or widen --since and --until.");
+            return;
+        }
+
+        var shown = turns.Count > limit ? turns.Skip(turns.Count - limit).ToList() : turns;
+        var table = new Table()
+            .AddColumn("Time (UTC)")
+            .AddColumn("User")
+            .AddColumn("Mode")
+            .AddColumn("Logged model")
+            .AddColumn("Models that ran")
+            .AddColumn(new TableColumn("Calls").RightAligned())
+            .AddColumn(new TableColumn("Tokens in/out").RightAligned())
+            .AddColumn(new TableColumn("Seconds").RightAligned())
+            .AddColumn("Run");
+
+        foreach (var turn in shown)
+        {
+            table.AddRow(
+                Markup.Escape(turn.OccurredAt.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)),
+                Markup.Escape(turn.UserId),
+                Markup.Escape(turn.SelectionMode.ToString()),
+                Markup.Escape(turn.AuditModel ?? "-"),
+                turn.Traced ? Markup.Escape(turn.ModelChain() is { Length: > 0 } chain ? chain : "-") : "[grey]no trace[/]",
+                turn.Traced ? turn.CallCount.ToString(CultureInfo.InvariantCulture) : "-",
+                turn.Traced ? $"{turn.InputTokens.ToString("N0", CultureInfo.InvariantCulture)} / {turn.OutputTokens.ToString("N0", CultureInfo.InvariantCulture)}" : "-",
+                turn.DurationMs is { } ms ? (ms / 1000.0).ToString("0.0", CultureInfo.InvariantCulture) : "-",
+                Markup.Escape(turn.RunLabel ?? string.Empty));
+        }
+
+        AnsiConsole.Write(table);
+        AnsiConsole.MarkupLine(
+            $"  {turns.Count} turn(s)" + (shown.Count < turns.Count ? $", showing the newest {shown.Count}" : string.Empty)
+            + $"; {turns.Count(t => !t.Traced)} without a trace (calls and tokens unknown). Prompt text is never shown here: use turns export.");
+    }
+
+    private static string SafeFileName(string value) =>
+        new string(value.Select(c => char.IsLetterOrDigit(c) || c is '-' or '_' ? c : '_').ToArray());
 
     private static string Utc(DateTime value) => value.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
 }

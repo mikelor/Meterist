@@ -162,6 +162,26 @@ trace is stored with its calls and tokens unknown, which usually means the trace
 later fills it in. `turns pull` is separate from `extract` and is not part of the daily run. The turn clients (issues #123 and #124) will refuse a project, location or app id with anything but letters, digits and
 `_ . : -` before building a request, as the licence roster already does for its ids.
 
+**Looking at the stored turns.** `turns list` shows them in a table (when, who, the mode, the model the log recorded, the models that
+actually ran, calls, tokens, seconds, run label); it **never shows a prompt**. `turns export` writes a CSV for evaluators:
+
+```powershell
+dotnet run --project src/Meterist.Cli -- turns list --tenant <your-tenant-id> --since 24h --run-label "benchmark-session-1" --limit 50
+dotnet run --project src/Meterist.Cli -- turns export --tenant <your-tenant-id> --since 2026-12-01 --until 2026-12-02 --out artifacts/benchmark-session-1.csv
+```
+
+Both take `--since`/`--until` (UTC, the same forms as `turns pull`, any age because the turns are already stored; default the 24 hours
+before `--until`), `--user` and `--run-label` to narrow the turns. The export has one row per turn: time, trace id, user, mode, requested
+and logged model, answer state, run label, whether it was traced, calls, tokens, duration, the **model chain** (`model-a > model-b`, the
+models that ran in order), every step, the session id, the prompt length, the **prompt text where it was stored**, and links to the raw
+trace and log entry in Google's console. A turn with no trace has blank calls and tokens (unknown, not zero). It writes to
+`artifacts/turns-<tenant>-<date and time>.csv` by default, which is relative to the folder you run the command from (git ignores `artifacts/` only when that is the repository root, so give `--out` a path
+you know is safe otherwise); the full path is printed. It never leaves a half-written file, and will not overwrite an existing file without `--force`; `--no-prompts` leaves the prompt
+column empty, and `--no-links` leaves the links out. **The file holds user identities and prompts: keep it out of anything you commit or
+share.** Cells a spreadsheet could read as a formula (starting `=`, `+`, `-`, `@`, a tab or a carriage return) are prefixed with an
+apostrophe so a prompt cannot run as one: the apostrophe stays visible in Excel and means a prompt that really begins with one of those
+characters (a bullet `- like this`) shows with a leading `'`, so strip it when matching prompts against a benchmark set. The console links are built when the file is written from the project in the tenant's credential; their URL forms are unverified.
+
 #### Which billing lines count, and the "not counted" warning
 
 A Google Cloud billing export is one big table of charges. Meterist decides what to
