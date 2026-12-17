@@ -1055,6 +1055,20 @@ which is used only to drop traces of another app in the project (a trace that na
 not need it. Quota and retry behaviour are the standard resilience handler's and unverified, as for the audit-log client. It has not run
 against a live project.
 
+**The join (issue #125).** `GeminiTurnJoiner.Join` is a pure function from audit entries and traces to the turns to store, and gives the same
+turns for the same inputs in any order. It is an **inner join on the audit log**: an entry with no trace is stored as an **untraced** turn (calls,
+tokens and steps unknown, not zero), and a trace with no audit entry is counted and never stored, which is what keeps another app's turns out when
+a trace names no app. Trace IDs are lowercased, so one turn is one key however a source cased it. Several entries for one trace are combined field
+by field (the earliest time, the first usable value of each field, the more complete entries first); of several traces for one ID the one with more
+steps wins, then the earlier start. The turn's facts come from the entry and its steps, call count (model-call steps only), token totals (a missing or
+negative count adds nothing, sums saturate, and the step still shows it missing), start and duration come from the trace; the audit model and the step
+models are both kept. The user principal becomes a lowercased user id of at most 256 characters: a `user:` prefix is dropped, an email is its own id, a
+workforce principal is everything after its first `/subject/`, and anything else (a `serviceAccount:` principal, a group) is kept whole; the email is set
+only when the id looks like one. A blank principal is the user `(unknown)` (counted); a turn first stored under it keeps it, because a stored user is
+never replaced. Every text field is cut to its column (a blank one is left out), and an entry whose trace or app ID is blank or too long is counted as
+invalid and skipped, so one odd value cannot fail a pull (a test runs worst-case values through the real repository). The prompt's character count is in
+UTF-16 units and is 0 when the prompt was not read. The result carries counts only, never a prompt or a user. It has not seen a live entry.
+
 **Credential settings (issue #122).** Turn capture reads `DiscoveryEngineProjectId` and `DiscoveryEngineLocation` (shared with the
 licence roster) plus two optional fields in the stored credential: `AppId` (the engine id; absent means no turn capture) and
 `PromptCapture` (default `false`; test tenants only; see the user guide). The licence roster already checks its ids with `GeminiIdentifiers.RequireSafe`, and the turn clients (#123, #124) will do the

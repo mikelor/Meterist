@@ -308,7 +308,7 @@ the tables yet** (the Gemini source is later in the epic). **Personal data:** th
 | `AuditModel` | `TEXT` | Yes | The model the audit log recorded for the turn (max 128). It can differ from the models in the steps on an Auto turn; both are kept, neither overwritten. |
 | `AnswerState` | `TEXT` | Yes | The vendor's own state for the answer, as given (max 64). |
 | `PromptText` | `TEXT` | Yes | **The prompt, only when the tenant's prompt capture is on** (test tenants only). Never logged or printed, and never in the client spend report. The response is never stored. |
-| `PromptCharCount` | `INTEGER` | No | The prompt's length in characters, known even when the text is not stored. |
+| `PromptCharCount` | `INTEGER` | No | The prompt's length in characters; `0` when the prompt was not read (capture is off) or the log held no text. |
 | `CallCount` | `INTEGER` | No | Model calls in the turn. |
 | `InputTokens`, `OutputTokens` | `INTEGER` | No | Summed over the model calls. When `Traced` is `0` these are unknown, not zero. |
 | `Traced` | `INTEGER` | No | `1` when a trace was found for the turn. |

@@ -2,6 +2,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Meterist.Data\Meterist.Data.csproj" />
+    <ProjectReference Include="..\..\src\Meterist.Vendors\Meterist.Vendors.csproj" />
   </ItemGroup>
 
 </Project>
