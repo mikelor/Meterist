@@ -1,0 +1,114 @@
+using System.Globalization;
+using System.Text.RegularExpressions;
+
+namespace Meterist.Core.Extraction;
+
+/// <summary>
+/// The time window of a turn pull or a run label: UTC always, given either as a point in time or as how long ago, and kept inside
+/// what the vendor's logs still hold. Pure, with the clock passed in.
+/// </summary>
+public static partial class TurnPullWindow
+{
+    /// <summary>The vendor keeps traces and default-bucket logs for 30 days, so a pull can look back no further and span no more.</summary>
+    public static readonly TimeSpan Retention = TimeSpan.FromDays(30);
+
+    /// <summary>The window a pull covers when no start is given.</summary>
+    public static readonly TimeSpan DefaultLookback = TimeSpan.FromHours(24);
+
+    /// <summary>
+    /// Reads <paramref name="text"/> as a UTC time: an ISO date or date-time (a time with no zone is UTC), or how long ago as a whole
+    /// number and a unit (<c>m</c> minutes, <c>h</c> hours, <c>d</c> days, <c>w</c> weeks), for example <c>24h</c> or <c>7d</c>.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The text is neither. Names the option, never echoes more than the option name.</exception>
+    public static DateTime Parse(string text, DateTime nowUtc, string optionName)
+    {
+        var value = text.Trim();
+        var relative = Relative().Match(value);
+        if (relative.Success)
+        {
+            var amount = long.Parse(relative.Groups["n"].Value, CultureInfo.InvariantCulture);
+            var span = relative.Groups["u"].Value.ToLowerInvariant() switch
+            {
+                "m" => TimeSpan.FromMinutes(amount),
+                "h" => TimeSpan.FromHours(amount),
+                "d" => TimeSpan.FromDays(amount),
+                _ => TimeSpan.FromDays(7 * amount),
+            };
+
+            // A huge amount is not a time this clock can express, and is not a window that could be read anyway.
+            return span > TimeSpan.FromDays(3650) ? throw Bad(optionName) : nowUtc - span;
+        }
+
+        if (DateTimeOffset.TryParse(
+                value, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var parsed))
+        {
+            return parsed.UtcDateTime;
+        }
+
+        throw Bad(optionName);
+
+        static InvalidOperationException Bad(string name) => new(
+            $"{name} is not a time. Use an ISO date or date-time in UTC (2026-12-01 or 2026-12-01T10:00:00Z) or how long ago (30m, 24h, 7d).");
+    }
+
+    /// <summary>
+    /// The window for a pull: <paramref name="since"/> defaults to 24 hours ago and <paramref name="until"/> to now, and the result
+    /// must lie inside what the vendor still holds.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The window is empty or backwards, longer than the retention, or starts before it.</exception>
+    public static (DateTime Since, DateTime Until) ResolveForPull(string? since, string? until, DateTime nowUtc)
+    {
+        var end = string.IsNullOrWhiteSpace(until) ? nowUtc : Parse(until, nowUtc, "--until");
+        var start = string.IsNullOrWhiteSpace(since) ? end - DefaultLookback : Parse(since, nowUtc, "--since");
+
+        // The log has nothing after now, and asking past it only widens the query.
+        if (end > nowUtc)
+        {
+            end = nowUtc;
+        }
+
+        if (end <= start)
+        {
+            throw new InvalidOperationException("The end of the window must be after its start.");
+        }
+
+        if (end - start > Retention)
+        {
+            throw new InvalidOperationException(
+                $"The window is longer than {Retention.TotalDays:0} days, which is how long the vendor keeps its logs. Pull it in pieces.");
+        }
+
+        if (nowUtc - start > Retention)
+        {
+            throw new InvalidOperationException(
+                $"The window starts more than {Retention.TotalDays:0} days ago, which is older than the vendor keeps its logs, so it cannot be read.");
+        }
+
+        return (start, end);
+    }
+
+    /// <summary>
+    /// The window for labelling already-stored turns: both ends are required and may be any time, because the turns are in
+    /// Meterist's own database, not the vendor's logs.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">An end is missing or unreadable, or the window is empty or backwards.</exception>
+    public static (DateTime Since, DateTime Until) ResolveForStored(string? since, string? until, DateTime nowUtc)
+    {
+        if (string.IsNullOrWhiteSpace(since) || string.IsNullOrWhiteSpace(until))
+        {
+            throw new InvalidOperationException("Both --since and --until are needed to say which turns to label.");
+        }
+
+        var start = Parse(since, nowUtc, "--since");
+        var end = Parse(until, nowUtc, "--until");
+        if (end <= start)
+        {
+            throw new InvalidOperationException("The end of the window must be after its start.");
+        }
+
+        return (start, end);
+    }
+
+    [GeneratedRegex(@"^(?<n>[0-9]{1,6})(?<u>[mhdwMHDW])\z")]
+    private static partial Regex Relative();
+}

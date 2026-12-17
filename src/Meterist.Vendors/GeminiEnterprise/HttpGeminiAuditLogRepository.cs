@@ -214,7 +214,7 @@ public sealed partial class HttpGeminiAuditLogRepository : IGeminiAuditLogReposi
         {
             Timestamp = when.UtcDateTime,
             InsertId = NullIfBlank(Str(entry, "insertId")),
-            TraceId = traceId,
+            TraceId = traceId!,   // checked non-null by IsSafe above
             AppId = app,
             UserPrincipal = NullIfBlank(Str(payload, "userIamPrincipal")),
             SelectionMode = ParseMode(Str(payload, "response", "modelInfo", "modelSelectionMode")),
