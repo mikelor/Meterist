@@ -35,6 +35,23 @@ public sealed record GeminiCredential
     /// </summary>
     public string UserStoreId { get; init; } = "default_user_store";
 
+    /// <summary>
+    /// The Gemini Enterprise app (engine) whose assistant turns are captured for the model-selection evaluation (epic #120).
+    /// Together with <see cref="DiscoveryEngineProjectId"/> and <see cref="DiscoveryEngineLocation"/> it names the app. Null:
+    /// turn capture is not set up for the tenant.
+    /// </summary>
+    public string? AppId { get; init; }
+
+    /// <summary>
+    /// Whether the prompt text of a turn is stored. <b>Off by default and only ever turned on for a test tenant.</b> It lives
+    /// in the encrypted credential because Meterist has no per-tenant settings table. With it off, turns are still captured
+    /// (user, mode, models, tokens) but the prompt is not kept.
+    /// </summary>
+    public bool PromptCapture { get; init; }
+
     /// <summary>True when the settings the licence roster needs are present.</summary>
     public bool HasLicenseSettings => !string.IsNullOrWhiteSpace(DiscoveryEngineProjectId);
+
+    /// <summary>True when the settings turn capture needs are present: the project that owns the app and the app itself.</summary>
+    public bool HasTurnSettings => HasLicenseSettings && !string.IsNullOrWhiteSpace(AppId);
 }

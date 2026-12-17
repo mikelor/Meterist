@@ -125,6 +125,25 @@ Engine API must be enabled there. This reading is built from Google's reference 
 tenant: the user store id (`default_user_store`) and the regional host are the assumptions to confirm on the first
 `roster snapshot --dry-run`. A `404` names the settings to check; a `403` names the permission.
 
+**Optional: model-selection evaluation (turn capture).** For a **test tenant**, Meterist can capture each assistant turn (the
+user, whether Auto or an explicit model chose, the models that ran and their tokens) to evaluate how the engine picks a model.
+This is evaluation data, not billing (epic #120); nothing reads it yet, the settings below are the first step. Add two fields
+to the same credential:
+
+```powershell
+$credential = @{
+    # ... the fields above, including DiscoveryEngineProjectId and DiscoveryEngineLocation ...
+    AppId         = "the-gemini-enterprise-app-id"  # the engine id of the app to capture
+    PromptCapture = $false                          # $true stores each turn's prompt text; omit for off
+}
+```
+
+`PromptCapture` is **off by default and must only ever be turned on for a test tenant**: with it on, Meterist stores the text of
+every prompt it reads for that app, in the database in plain form (DPAPI protects only the credential). With it off, turns are
+still captured but no prompt text is kept. Response text is never stored either way. A credential without `AppId` simply has no
+turn capture. The settings are validated before any request is built: the project, location and app id may only contain letters,
+digits and `_ . : -`.
+
 #### Which billing lines count, and the "not counted" warning
 
 A Google Cloud billing export is one big table of charges. Meterist decides what to
