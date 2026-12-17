@@ -110,6 +110,12 @@ builder.Services.AddSingleton<IVendorUserUsageNormalizer, ClaudeEnterpriseUserUs
 builder.Services.AddClaudeRosterHttpClient();
 builder.Services.AddGeminiUserLicenseHttpClient();
 builder.Services.AddSingleton<IVendorRosterSource, GeminiEnterpriseRosterSource>();
+// Gemini assistant turns (the model-selection evaluation, epic #120): read-only reads of the audit log, Cloud Trace and the app's
+// observability settings. Separate from spend extraction and not part of the daily run.
+builder.Services.AddGeminiAuditLogHttpClient();
+builder.Services.AddGeminiTraceHttpClient();
+builder.Services.AddGeminiEngineSettingsHttpClient();
+builder.Services.AddSingleton<IVendorTurnSource, GeminiEnterpriseTurnSource>();
 builder.Services.AddSingleton<IVendorRosterSource, ClaudeEnterpriseRosterSource>();
 builder.Services.AddHttpClient<IClaudeActivitySummaryRepository, HttpClaudeActivitySummaryRepository>(client =>
 {
@@ -139,6 +145,7 @@ builder.Services.AddScoped<SeatAuditor>();
 builder.Services.AddScoped<UserUsageBackfill>();
 builder.Services.AddScoped<SpendBreakdownBackfill>();
 builder.Services.AddScoped<RosterSnapshotService>();
+builder.Services.AddScoped<TurnPullService>();
 builder.Services.AddScoped<SpendLimitSnapshotService>();
 builder.Services.AddScoped<ConfiguredSpendLimitSnapshots>();
 builder.Services.AddScoped<ConfiguredRosterSnapshots>();
@@ -162,6 +169,7 @@ rootCommand.Subcommands.Add(BuildUsersCommand(host));
 rootCommand.Subcommands.Add(BuildRosterCommand(host));
 rootCommand.Subcommands.Add(BuildActivityCommand(host));
 rootCommand.Subcommands.Add(BuildLimitsCommand(host));
+rootCommand.Subcommands.Add(TurnsCommand.Build(host));
 
 return await rootCommand.Parse(args).InvokeAsync();
 

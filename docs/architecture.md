@@ -354,10 +354,13 @@ kept out of `SpendExtractionService` so the daily scheduled extraction is untouc
   (the model name is stored as seen, with no tiers and no prices). Rows are keyed by trace ID and **upserted without ever
   degrading** a stored row (fewer steps, a placeholder in place of a prompt, or losing the trace never overwrite what is
   there), so they outlive the 30-day source retention.
-- **A new seam.** `IVendorTurnSource` returns turns for a UTC range, and a `TurnPullService` stores them. It is
+- **A new seam (built, issue #127).** `IVendorTurnSource` returns turns for a UTC range, and a `TurnPullService` stores them
+  (upsert by trace ID, then a read-back that fails naming how many turns are missing, as extraction does for daily records).
+  `GeminiEnterpriseTurnSource` is the Gemini implementation: it reads the app's observability settings for warnings, then the
+  audit log and Cloud Trace, and joins them. It is
   separate from `IVendorUserActivitySource`, which returns per-day activity counts and has a "covered days"
   replace-the-day contract that does not suit a 30-day-retention, per-turn source.
-- **Commands.** A `turns` group: `pull`, `label`, `list`, `export` and `purge`, plus an evaluator HTML report. A text-free
+- **Commands.** A `turns` group: `pull` and `label` (built, issue #127), then `list`, `export` and `purge`, plus an evaluator HTML report. A text-free
   "Model usage" section in the standard report is opt-in because that report is client-facing.
 - **Privacy rules.** Prompt text is stored only when the per-tenant `PromptCapture` credential setting is on (off by
   default, test tenants only). It never reaches console output, logs, exception messages, extraction notes, raw-extraction

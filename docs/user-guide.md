@@ -127,7 +127,7 @@ tenant: the user store id (`default_user_store`) and the regional host are the a
 
 **Optional: model-selection evaluation (turn capture).** For a **test tenant**, Meterist can capture each assistant turn (the
 user, whether Auto or an explicit model chose, the models that ran and their tokens) to evaluate how the engine picks a model.
-This is evaluation data, not billing (epic #120); nothing reads it yet, the settings below are the first step. Add two fields
+This is evaluation data, not billing (epic #120); `turns pull` (below) stores it. Add two fields
 to the same credential:
 
 ```powershell
@@ -141,7 +141,25 @@ $credential = @{
 `PromptCapture` is **off by default and must only ever be turned on for a test tenant**: with it on, Meterist stores the text of
 every prompt it reads for that app, in the database in plain form (DPAPI protects only the credential). With it off, turns are
 still captured but no prompt text is kept. Response text is never stored either way. A credential without `AppId` simply has no
-turn capture. The turn clients (issues #123 and #124) will refuse a project, location or app id with anything but letters, digits and
+turn capture.
+
+**Pulling the turns.** `turns pull` reads the assistant turns Gemini logged in a window (read-only against Google) and stores them:
+
+```powershell
+dotnet run --project src/Meterist.Cli -- turns pull --tenant <your-tenant-id> --since 24h --run-label "benchmark-session-1"
+dotnet run --project src/Meterist.Cli -- turns pull --tenant <your-tenant-id> --since 2026-12-01 --until 2026-12-02T12:00:00Z --dry-run
+dotnet run --project src/Meterist.Cli -- turns label --tenant <your-tenant-id> --since 2026-12-01T09:00:00Z --until 2026-12-01T11:00:00Z --label "benchmark-session-1"
+```
+
+Times are UTC. `--since` and `--until` take an ISO date or date-time (nothing looser), or how long ago in lowercase units (`30m`, `24h`, `7d`, `2w`);
+`--until` defaults to now and `--since` to 24 hours before it. Google keeps the logs and traces for **30 days**, so a pull cannot start earlier than that or span more, and you should
+pull at least monthly while you need the history. It is safe to repeat: each turn is keyed by Google's trace id, a re-read never makes a
+stored turn worse, and stored turns are kept after Google's logs age out. `--run-label` puts a free-text label on every turn the pull
+reads; `turns label` sets one afterwards on turns already stored, by the time Google logged them (and `--user` narrows it to one person).
+The output is **counts and warnings only**, never a prompt or a user: turns read, how many had a trace, and anything worth knowing
+(observability off, prompts replaced by a placeholder because content logging is off, settings that could not be read). A turn with no
+trace is stored with its calls and tokens unknown, which usually means the trace had not arrived yet or traces are sampled; pulling again
+later fills it in. `turns pull` is separate from `extract` and is not part of the daily run. The turn clients (issues #123 and #124) will refuse a project, location or app id with anything but letters, digits and
 `_ . : -` before building a request, as the licence roster already does for its ids.
 
 #### Which billing lines count, and the "not counted" warning
