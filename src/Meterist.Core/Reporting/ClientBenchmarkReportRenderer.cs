@@ -261,7 +261,7 @@ public static class ClientBenchmarkReportRenderer
             ? "Weeks run Wednesday–Tuesday. A week cut short by where the report starts or ends is marked * and, like a ChatGPT Enterprise week with missing days, is left out of the projections below (\"A ChatGPT Enterprise week with missing days is excluded from the trend projections below\"); the footnote says which weeks, if any."
             : $"Each column is a calendar {noun}. A {noun} cut short by where the report starts or ends is marked *. The projections below are weekly whatever period this table uses, so they do not change with it; the footnote says which weeks they leave out, if any.";
 
-        intro += " The vendor rows show variable spend (usage and overage); the seat licence charges, which are predictable, are summed in the Committed row, and the total adds the two.";
+        intro += " The vendor rows show variable spend (usage and overage); the seat licence charges, which are predictable, are listed per vendor below them and summed in the Total committed row, and the total adds the two.";
 
         html.Append($"""
               <section>
@@ -306,10 +306,14 @@ public static class ClientBenchmarkReportRenderer
             // predictable, are summed into one committed row below them, so the two add up to the gross spend.
             var variableByColumn = new decimal[columnCount];
             var committedByColumn = new decimal[columnCount];
+            // Each vendor's seat charge per column, kept so the committed rows can be shown vendor by vendor. A cell is null
+            // where the vendor has no data for the column.
+            var seatRows = new List<(string Name, decimal?[] ByColumn, decimal Total)>();
             foreach (var vendor in VendorCatalog.All)
             {
                 var vendorData = tenant.Vendors.Single(v => v.Vendor.Id == vendor.Id);
                 var byIndex = TablePeriods(vendorData, data).ToDictionary(p => p.Index);
+                var seatByColumn = new decimal?[columnCount];
 
                 html.Append($"          <tr>\n            <th scope=\"row\">{Encode(vendor.DisplayName)}</th>\n");
                 for (var i = 0; i < columnCount; i++)
@@ -318,6 +322,7 @@ public static class ClientBenchmarkReportRenderer
                     {
                         variableByColumn[i] += period.UsageOrOverage;
                         committedByColumn[i] += period.SeatFee;
+                        seatByColumn[i] = period.SeatFee;
                         html.Append($"            <td class=\"figure tabular\">{Money(period.UsageOrOverage)}</td>\n");
                     }
                     else
@@ -326,6 +331,12 @@ public static class ClientBenchmarkReportRenderer
                     }
                 }
                 html.Append($"            <td class=\"figure tabular\">{Money(vendorData.TotalUsageOrOverage)}</td>\n          </tr>\n");
+
+                // A vendor with no seat charge at all (Claude API Platform: usage only) has no seat row.
+                if (seatByColumn.Sum(s => s ?? 0m) > 0m)
+                {
+                    seatRows.Add((vendor.DisplayName, seatByColumn, vendorData.TotalSeatFee));
+                }
             }
 
             html.Append("          <tr class=\"total-row\">\n            <th scope=\"row\">Total variable spend</th>\n");
@@ -335,7 +346,19 @@ public static class ClientBenchmarkReportRenderer
             }
             html.Append($"            <td class=\"figure tabular\">{Money(variableByColumn.Sum())}</td>\n          </tr>\n");
 
-            html.Append("          <tr class=\"total-row\">\n            <th scope=\"row\">Committed (seat licences)</th>\n");
+            foreach (var (name, byColumn, total) in seatRows)
+            {
+                html.Append($"          <tr>\n            <th scope=\"row\">{Encode(name)} seats</th>\n");
+                foreach (var seat in byColumn)
+                {
+                    html.Append(seat is { } s
+                        ? $"            <td class=\"figure tabular\">{Money(s)}</td>\n"
+                        : "            <td class=\"figure tabular\"><span class=\"muted-dash\">—</span></td>\n");
+                }
+                html.Append($"            <td class=\"figure tabular\">{Money(total)}</td>\n          </tr>\n");
+            }
+
+            html.Append("          <tr class=\"total-row\">\n            <th scope=\"row\">Total committed (seat licences)</th>\n");
             for (var i = 0; i < columnCount; i++)
             {
                 html.Append($"            <td class=\"figure tabular\">{Money(committedByColumn[i])}</td>\n");
