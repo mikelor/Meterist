@@ -151,8 +151,8 @@ dotnet run --project src/Meterist.Cli -- turns pull --tenant <your-tenant-id> --
 dotnet run --project src/Meterist.Cli -- turns label --tenant <your-tenant-id> --since 2026-12-01T09:00:00Z --until 2026-12-01T11:00:00Z --label "benchmark-session-1"
 ```
 
-Times are UTC. `--since` and `--until` take an ISO date or date-time, or how long ago (`30m`, `24h`, `7d`); the default window is the
-last 24 hours. Google keeps the logs and traces for **30 days**, so a pull cannot start earlier than that or span more, and you should
+Times are UTC. `--since` and `--until` take an ISO date or date-time (nothing looser), or how long ago in lowercase units (`30m`, `24h`, `7d`, `2w`);
+`--until` defaults to now and `--since` to 24 hours before it. Google keeps the logs and traces for **30 days**, so a pull cannot start earlier than that or span more, and you should
 pull at least monthly while you need the history. It is safe to repeat: each turn is keyed by Google's trace id, a re-read never makes a
 stored turn worse, and stored turns are kept after Google's logs age out. `--run-label` puts a free-text label on every turn the pull
 reads; `turns label` sets one afterwards on turns already stored, by the time Google logged them (and `--user` narrows it to one person).

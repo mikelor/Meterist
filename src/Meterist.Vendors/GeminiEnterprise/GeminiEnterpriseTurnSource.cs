@@ -24,17 +24,20 @@ public sealed class GeminiEnterpriseTurnSource : IVendorTurnSource
     private readonly IGeminiAuditLogRepository _audit;
     private readonly IGeminiTraceRepository _traces;
     private readonly IGeminiEngineSettingsRepository _settings;
+    private readonly TimeProvider _timeProvider;
 
     public GeminiEnterpriseTurnSource(
         ISecretStore secretStore,
         IGeminiAuditLogRepository audit,
         IGeminiTraceRepository traces,
-        IGeminiEngineSettingsRepository settings)
+        IGeminiEngineSettingsRepository settings,
+        TimeProvider? timeProvider = null)
     {
         _secretStore = secretStore;
         _audit = audit;
         _traces = traces;
         _settings = settings;
+        _timeProvider = timeProvider ?? TimeProvider.System;
     }
 
     public Guid VendorId => VendorCatalog.GeminiEnterprise.Id;
@@ -56,10 +59,11 @@ public sealed class GeminiEnterpriseTurnSource : IVendorTurnSource
             var state = await _settings.GetObservabilityAsync(credential, cancellationToken).ConfigureAwait(false);
             warnings.AddRange(TurnCaptureWarnings.FromSettings(state, credential.PromptCapture));
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception) when (!cancellationToken.IsCancellationRequested)
         {
-            // The settings are a courtesy: the pull does not depend on them. The exception is not shown (its text is the client's, and
-            // the message that matters is that they could not be read).
+            // The settings are a courtesy: the pull does not depend on them, so any failure (a timeout surfaces as a
+            // TaskCanceledException) is a warning, unless the caller itself cancelled. The exception is not shown: its text is the
+            // client's, and the message that matters is that they could not be read.
             warnings.Add(TurnCaptureWarnings.SettingsUnreadable);
         }
 
@@ -67,8 +71,17 @@ public sealed class GeminiEnterpriseTurnSource : IVendorTurnSource
 
         var span = until - since;
         var margin = TimeSpan.FromTicks(Math.Min(TraceMargin.Ticks, Math.Max(0, (HttpGeminiTraceRepository.MaxWindow - span).Ticks / 2)));
+
+        // Never ask Cloud Trace for a start older than it keeps.
+        var traceSince = since - margin;
+        var oldest = _timeProvider.GetUtcNow().UtcDateTime - HttpGeminiTraceRepository.MaxWindow;
+        if (traceSince < oldest)
+        {
+            traceSince = oldest < since ? oldest : since;
+        }
+
         var traces = await _traces
-            .ListTurnTracesAsync(credential, since - margin, until + margin, cancellationToken)
+            .ListTurnTracesAsync(credential, traceSince, until + margin, cancellationToken)
             .ConfigureAwait(false);
 
         var joined = GeminiTurnJoiner.Join(tenantId, VendorId, audit.Entries, traces.Traces, runLabel);

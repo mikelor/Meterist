@@ -27,7 +27,7 @@ public static partial class TurnPullWindow
         if (relative.Success)
         {
             var amount = long.Parse(relative.Groups["n"].Value, CultureInfo.InvariantCulture);
-            var span = relative.Groups["u"].Value.ToLowerInvariant() switch
+            var span = relative.Groups["u"].Value switch
             {
                 "m" => TimeSpan.FromMinutes(amount),
                 "h" => TimeSpan.FromHours(amount),
@@ -39,7 +39,10 @@ public static partial class TurnPullWindow
             return span > TimeSpan.FromDays(3650) ? throw Bad(optionName) : nowUtc - span;
         }
 
-        if (DateTimeOffset.TryParse(
+        // Only the documented ISO forms are accepted: the general parser also reads things like "12:30" (today's date, from the machine's
+        // clock), "3.5" or "1/2/3", which would silently become some other time.
+        if (IsoTime().IsMatch(value)
+            && DateTimeOffset.TryParse(
                 value, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var parsed))
         {
             return parsed.UtcDateTime;
@@ -52,8 +55,32 @@ public static partial class TurnPullWindow
     }
 
     /// <summary>
-    /// The window for a pull: <paramref name="since"/> defaults to 24 hours ago and <paramref name="until"/> to now, and the result
-    /// must lie inside what the vendor still holds.
+    /// Checks a window against what the vendor still holds.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The window is empty or backwards, longer than the retention, or starts before it.</exception>
+    public static void Validate(DateTime since, DateTime until, DateTime nowUtc)
+    {
+        if (until <= since)
+        {
+            throw new InvalidOperationException("The end of the window must be after its start.");
+        }
+
+        if (until - since > Retention)
+        {
+            throw new InvalidOperationException(
+                $"The window is longer than {Retention.TotalDays:0} days, which is how long the vendor keeps its logs. Pull it in pieces.");
+        }
+
+        if (nowUtc - since > Retention)
+        {
+            throw new InvalidOperationException(
+                $"The window starts more than {Retention.TotalDays:0} days ago, which is older than the vendor keeps its logs, so it cannot be read.");
+        }
+    }
+
+    /// <summary>
+    /// The window for a pull: <paramref name="until"/> defaults to now and <paramref name="since"/> to 24 hours before the end, and the
+    /// result must lie inside what the vendor still holds.
     /// </summary>
     /// <exception cref="InvalidOperationException">The window is empty or backwards, longer than the retention, or starts before it.</exception>
     public static (DateTime Since, DateTime Until) ResolveForPull(string? since, string? until, DateTime nowUtc)
@@ -67,22 +94,7 @@ public static partial class TurnPullWindow
             end = nowUtc;
         }
 
-        if (end <= start)
-        {
-            throw new InvalidOperationException("The end of the window must be after its start.");
-        }
-
-        if (end - start > Retention)
-        {
-            throw new InvalidOperationException(
-                $"The window is longer than {Retention.TotalDays:0} days, which is how long the vendor keeps its logs. Pull it in pieces.");
-        }
-
-        if (nowUtc - start > Retention)
-        {
-            throw new InvalidOperationException(
-                $"The window starts more than {Retention.TotalDays:0} days ago, which is older than the vendor keeps its logs, so it cannot be read.");
-        }
+        Validate(start, end, nowUtc);
 
         return (start, end);
     }
@@ -109,6 +121,10 @@ public static partial class TurnPullWindow
         return (start, end);
     }
 
-    [GeneratedRegex(@"^(?<n>[0-9]{1,6})(?<u>[mhdwMHDW])\z")]
+    // Lowercase only: "30M" would otherwise read as minutes when someone may mean months.
+    [GeneratedRegex(@"^(?<n>[0-9]{1,6})(?<u>[mhdw])\z")]
     private static partial Regex Relative();
+
+    [GeneratedRegex(@"^[0-9]{4}-[0-9]{2}-[0-9]{2}([T ][0-9]{2}:[0-9]{2}(:[0-9]{2}(\.[0-9]{1,7})?)?)?(Z|[+-][0-9]{2}:[0-9]{2})?\z")]
+    private static partial Regex IsoTime();
 }

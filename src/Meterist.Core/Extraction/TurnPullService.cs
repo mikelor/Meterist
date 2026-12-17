@@ -67,10 +67,7 @@ public sealed class TurnPullService
             ?? throw new InvalidOperationException(
                 $"{VendorCatalog.FindById(vendorId)?.DisplayName ?? vendorId.ToString()} has no assistant-turn source, so there is nothing to pull.");
 
-        if (until <= since)
-        {
-            throw new InvalidOperationException("The end of the window must be after its start.");
-        }
+        TurnPullWindow.Validate(since, until, _timeProvider.GetUtcNow().UtcDateTime);
 
         if (!string.IsNullOrWhiteSpace(runLabel) && runLabel.Trim().Length > 128)
         {
@@ -100,7 +97,7 @@ public sealed class TurnPullService
         // Read back what was just written, as extraction does for daily records (issue #64): a success message alone is not proof.
         if (!dryRun && turns.Count > 0)
         {
-            await VerifyPersistedAsync(tenantId, vendorId, turns, cancellationToken).ConfigureAwait(false);
+            await VerifyPersistedAsync(tenantId, vendorId, since, until, turns, cancellationToken).ConfigureAwait(false);
         }
 
         _logger.LogDebug(
@@ -136,12 +133,14 @@ public sealed class TurnPullService
 
     /// <exception cref="InvalidOperationException">A turn that was written cannot be read back. Names how many, never which.</exception>
     private async Task VerifyPersistedAsync(
-        string tenantId, Guid vendorId, IReadOnlyList<AssistantTurn> turns, CancellationToken cancellationToken)
+        string tenantId, Guid vendorId, DateTime since, DateTime until, IReadOnlyList<AssistantTurn> turns, CancellationToken cancellationToken)
     {
-        var first = turns.Min(t => t.OccurredAt);
-        var last = turns.Max(t => t.OccurredAt);
+        // A stored turn keeps the time it was first stored with, which a later read can disagree with by a little (a repeated log entry
+        // with a slightly different time), so the query is wider than the turns just read: the window and a day either side.
+        var first = new[] { since, turns.Min(t => t.OccurredAt) }.Min().AddDays(-1);
+        var last = new[] { until, turns.Max(t => t.OccurredAt) }.Max().AddDays(1);
         var stored = (await _repository
-                .QueryAsync(new TurnQuery(tenantId, vendorId, first, last.AddTicks(1)), cancellationToken)
+                .QueryAsync(new TurnQuery(tenantId, vendorId, first, last), cancellationToken)
                 .ConfigureAwait(false))
             .Select(t => t.TraceId)
             .ToHashSet(StringComparer.Ordinal);

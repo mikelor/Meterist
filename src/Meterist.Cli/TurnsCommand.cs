@@ -27,11 +27,21 @@ internal static class TurnsCommand
         var sinceOption = new Option<string?>("--since")
         {
             Description = "Start of the window, in UTC: an ISO date or date-time (2026-12-01 or 2026-12-01T10:00:00Z) or how long ago "
-                + "(30m, 24h, 7d). Default 24h. The vendor keeps its logs 30 days, so a pull cannot start earlier than that.",
+                + "(30m, 24h, 7d, 2w; lowercase). Default: 24 hours before --until. The vendor keeps its logs 30 days, so a pull cannot "
+                + "start earlier than that or span more.",
         };
         var untilOption = new Option<string?>("--until")
         {
             Description = "End of the window, in UTC, in the same forms. Default now.",
+        };
+        var labelSinceOption = new Option<string?>("--since")
+        {
+            Description = "Required. Start of the turns to label, in UTC: an ISO date or date-time or how long ago (24h, 7d). Any age: the "
+                + "turns are already stored.",
+        };
+        var labelUntilOption = new Option<string?>("--until")
+        {
+            Description = "Required. End of the turns to label, in UTC, in the same forms.",
         };
         var labelOption = new Option<string?>("--run-label")
         {
@@ -92,7 +102,15 @@ internal static class TurnsCommand
             }
             catch (InvalidOperationException ex)
             {
+                // The messages of these are written not to carry a user, a prompt or an id.
                 AnsiConsole.MarkupLine($"[red]{Markup.Escape(ex.Message)}[/]");
+                return 1;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // Something unvetted (for example from the database): only its type is shown, because what it carries is not known to
+                // be free of turn data.
+                AnsiConsole.MarkupLine($"[red]The pull failed ({Markup.Escape(ex.GetType().Name)}); nothing more is shown because turn data is sensitive.[/]");
                 return 1;
             }
         });
@@ -109,8 +127,8 @@ internal static class TurnsCommand
             + "Use it to mark an evaluation session after the fact.");
         labelCommand.Options.Add(tenantOption);
         labelCommand.Options.Add(vendorOption);
-        labelCommand.Options.Add(sinceOption);
-        labelCommand.Options.Add(untilOption);
+        labelCommand.Options.Add(labelSinceOption);
+        labelCommand.Options.Add(labelUntilOption);
         labelCommand.Options.Add(userOption);
         labelCommand.Options.Add(labelValueOption);
 
@@ -129,10 +147,10 @@ internal static class TurnsCommand
             try
             {
                 var (since, until) = TurnPullWindow.ResolveForStored(
-                    parseResult.GetValue(sinceOption), parseResult.GetValue(untilOption), DateTime.UtcNow);
+                    parseResult.GetValue(labelSinceOption), parseResult.GetValue(labelUntilOption), DateTime.UtcNow);
                 var user = parseResult.GetValue(userOption);
                 var count = await repository.SetRunLabelAsync(
-                    tenantId, vendor.Id, since, until, user?.Trim().ToLowerInvariant(), parseResult.GetValue(labelValueOption)!, cancellationToken);
+                    tenantId, vendor.Id, since, until, user?.Trim().ToLowerInvariant(), parseResult.GetValue(labelValueOption)!.Trim(), cancellationToken);
 
                 AnsiConsole.MarkupLine(
                     $"[bold]Meterist[/] — labelled {count.ToString(CultureInfo.InvariantCulture)} turn(s) for [yellow]{Markup.Escape(tenantId)}[/] / "

@@ -11,7 +11,6 @@ public class TurnPullWindowTests
     [InlineData("24h", 2026, 12, 15, 12, 0)]
     [InlineData("7d", 2026, 12, 9, 12, 0)]
     [InlineData("2w", 2026, 12, 2, 12, 0)]
-    [InlineData("24H", 2026, 12, 15, 12, 0)]
     [InlineData("  3d  ", 2026, 12, 13, 12, 0)]
     public void Parse_ReadsHowLongAgo(string text, int y, int mo, int d, int h, int mi) =>
         Assert.Equal(new DateTime(y, mo, d, h, mi, 0, DateTimeKind.Utc), TurnPullWindow.Parse(text, Now, "--since"));
@@ -38,14 +37,28 @@ public class TurnPullWindowTests
     [InlineData("-3d")]
     [InlineData("999999d")]
     [InlineData("12x")]
+    [InlineData("24H")]          // units are lowercase: "30M" must not quietly mean minutes
+    [InlineData("30M")]
+    [InlineData("12:30")]        // a bare time would take today's date from the machine's clock
+    [InlineData("3.5")]
+    [InlineData("1/2/3")]
+    [InlineData("Dec 2026")]
+    [InlineData("12/10/2026")]
+    [InlineData("2026")]
+    [InlineData("2026-12")]
+    [InlineData("2026-12-01T10")]
+    [InlineData("2026-12-01 10:30:00 PM")]
+    [InlineData("2026-13-45")]
     public void Parse_RefusesAnythingElse_NamingTheOptionAndNotEchoingTheText(string text)
     {
         var error = Assert.Throws<InvalidOperationException>(() => TurnPullWindow.Parse(text, Now, "--since"));
 
         Assert.StartsWith("--since is not a time", error.Message);
+        // The message gives its own examples (2026-12-01 ...), which are not the input echoed back.
+        var withoutExamples = error.Message.Replace("2026-12-01T10:00:00Z", string.Empty).Replace("2026-12-01", string.Empty);
         if (text.Length > 2)
         {
-            Assert.DoesNotContain(text, error.Message);
+            Assert.DoesNotContain(text, withoutExamples);
         }
     }
 
@@ -91,6 +104,22 @@ public class TurnPullWindowTests
         var error = Assert.Throws<InvalidOperationException>(() => TurnPullWindow.ResolveForPull("40d", "39d", Now));
 
         Assert.Contains("older than the vendor keeps", error.Message);
+    }
+
+    [Fact]
+    public void Parse_AcceptsASpaceInsteadOfTheT_AndFractionsOfASecond()
+    {
+        Assert.Equal(new DateTime(2026, 12, 1, 10, 30, 5, DateTimeKind.Utc), TurnPullWindow.Parse("2026-12-01 10:30:05", Now, "--since"));
+        Assert.Equal(new DateTime(2026, 12, 1, 10, 30, 5, 250, DateTimeKind.Utc), TurnPullWindow.Parse("2026-12-01T10:30:05.25Z", Now, "--since"));
+    }
+
+    [Fact]
+    public void Validate_AppliesTheSameRulesToAnyCaller()
+    {
+        TurnPullWindow.Validate(Now.AddDays(-30), Now, Now);
+        Assert.Throws<InvalidOperationException>(() => TurnPullWindow.Validate(Now, Now, Now));
+        Assert.Throws<InvalidOperationException>(() => TurnPullWindow.Validate(Now.AddDays(-31), Now.AddDays(-1), Now));
+        Assert.Throws<InvalidOperationException>(() => TurnPullWindow.Validate(Now.AddDays(-45), Now.AddDays(-20), Now));
     }
 
     [Fact]

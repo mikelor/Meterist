@@ -68,6 +68,32 @@ public class TurnPullServiceTests
     }
 
     [Fact]
+    public async Task Pull_ARePullOfAStoredTurnWithALaterTime_IsNotAFalseReadBackFailure()
+    {
+        var repository = new FakeRepository();
+        var first = new TurnPullService([new FakeSource { Turns = [Turn("a", minute: 0)] }], repository, new ListLogger(), new FixedClock(T0.AddDays(1)));
+        var again = new TurnPullService([new FakeSource { Turns = [Turn("a", minute: 90)] }], repository, new ListLogger(), new FixedClock(T0.AddDays(1)));
+
+        await first.PullAsync("t1", Vendor, T0, T0.AddHours(1), null, false, TestContext.Current.CancellationToken);
+        var outcome = await again.PullAsync("t1", Vendor, T0.AddHours(1), T0.AddHours(3), null, false, TestContext.Current.CancellationToken);
+
+        Assert.Equal(1, outcome.TurnCount);   // the stored row keeps its earlier time, outside the second window's turns, and is still found
+    }
+
+    [Fact]
+    public async Task Pull_AWindowTheVendorCouldNotServe_IsRefusedForAnyCaller()
+    {
+        var (service, source, _, _) = Build();   // the clock is T0 + 1 day
+
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => service.PullAsync("t1", Vendor, T0, T0.AddDays(31), null, false, TestContext.Current.CancellationToken));
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => service.PullAsync("t1", Vendor, T0.AddDays(-60), T0.AddDays(-50), null, false, TestContext.Current.CancellationToken));
+
+        Assert.Equal(0, source.Calls);
+    }
+
+    [Fact]
     public async Task Pull_NothingToStore_IsSuccessWithAnEmptyOutcome()
     {
         var (service, _, repository, _) = Build([]);
@@ -229,7 +255,8 @@ public class TurnPullServiceTests
         public Task<TurnUpsertResult> UpsertAsync(string tenantId, Guid vendorId, IEnumerable<AssistantTurn> turns, CancellationToken cancellationToken = default)
         {
             var list = turns.ToList();
-            Stored.AddRange(list.Where(t => !DropOnWrite.Contains(t.TraceId)));
+            // A turn already stored keeps its stored time, as the real repository does.
+            Stored.AddRange(list.Where(t => !DropOnWrite.Contains(t.TraceId) && Stored.All(s => s.TraceId != t.TraceId)));
             return Task.FromResult(new TurnUpsertResult(list.Count, 0, 0));
         }
 

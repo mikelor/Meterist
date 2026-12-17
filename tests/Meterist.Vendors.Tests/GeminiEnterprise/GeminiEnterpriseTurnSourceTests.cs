@@ -62,7 +62,11 @@ public class GeminiEnterpriseTurnSourceTests
     [Fact]
     public async Task Fetch_ReadsTheWindowFromTheAuditLog_AndWidensTheTraceWindowABit()
     {
-        var (source, audit, traces, _) = await Build(CredentialJson());
+        var secrets = new FakeSecretStore();
+        await secrets.SetCredentialAsync("t1", VendorCatalog.GeminiEnterprise.Id, CredentialJson());
+        var audit = new FakeAudit();
+        var traces = new FakeTraces();
+        var source = new GeminiEnterpriseTurnSource(secrets, audit, traces, new FakeSettings(), new FixedClock(To));
 
         await source.FetchTurnsAsync("t1", From, To, null, TestContext.Current.CancellationToken);
 
@@ -74,7 +78,10 @@ public class GeminiEnterpriseTurnSourceTests
     [Fact]
     public async Task Fetch_ForAWindowNearThirtyDays_ShrinksTheMarginSoTheTraceReadStaysLegal()
     {
-        var (source, _, traces, _) = await Build(CredentialJson());
+        var secrets = new FakeSecretStore();
+        await secrets.SetCredentialAsync("t1", VendorCatalog.GeminiEnterprise.Id, CredentialJson());
+        var traces = new FakeTraces();
+        var source = new GeminiEnterpriseTurnSource(secrets, new FakeAudit(), traces, new FakeSettings(), new FixedClock(From.AddDays(30)));
 
         await source.FetchTurnsAsync("t1", From, From.AddDays(30), null, TestContext.Current.CancellationToken);
         Assert.Equal((From, From.AddDays(30)), (traces.Since, traces.Until));
@@ -127,13 +134,52 @@ public class GeminiEnterpriseTurnSourceTests
     }
 
     [Fact]
-    public async Task Fetch_ACancelledSettingsRead_IsNotSwallowed()
+    public async Task Fetch_ASettingsTimeout_IsAWarning_ButACallerCancellationIsNotSwallowed()
     {
-        var settings = new FakeSettings { Throws = new OperationCanceledException() };
-        var (source, _, _, _) = await Build(CredentialJson(), settings: settings);
+        // An HttpClient timeout surfaces as a TaskCanceledException while the caller's token is still live: a warning.
+        var timeout = new FakeSettings { Throws = new TaskCanceledException("timed out") };
+        var (timesOut, _, _, _) = await Build(CredentialJson(), new FakeAudit { Entries = [Entry("a")] }, settings: timeout);
 
-        await Assert.ThrowsAsync<OperationCanceledException>(
-            () => source.FetchTurnsAsync("t1", From, To, null, TestContext.Current.CancellationToken));
+        var fetch = await timesOut.FetchTurnsAsync("t1", From, To, null, TestContext.Current.CancellationToken);
+
+        Assert.Single(fetch.Turns);
+        Assert.Equal([TurnCaptureWarnings.SettingsUnreadable], fetch.Warnings);
+
+        // The caller itself cancelling is not a warning.
+        using var cts = new CancellationTokenSource();
+        await cts.CancelAsync();
+        var cancelled = new FakeSettings { Throws = new OperationCanceledException(cts.Token) };
+        var (source, _, _, _) = await Build(CredentialJson(), settings: cancelled);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => source.FetchTurnsAsync("t1", From, To, null, cts.Token));
+    }
+
+    [Fact]
+    public async Task Fetch_NeverAsksTraceForAStartOlderThanItKeeps()
+    {
+        var secrets = new FakeSecretStore();
+        await secrets.SetCredentialAsync("t1", VendorCatalog.GeminiEnterprise.Id, CredentialJson());
+        var traces = new FakeTraces();
+        var now = From.AddDays(30);
+        var source = new GeminiEnterpriseTurnSource(secrets, new FakeAudit(), traces, new FakeSettings(), new FixedClock(now));
+
+        // The window starts exactly at the retention limit; the margin must not push the trace start before it.
+        await source.FetchTurnsAsync("t1", From, From.AddDays(1), null, TestContext.Current.CancellationToken);
+
+        Assert.Equal(From, traces.Since);
+        Assert.Equal(From.AddDays(1).AddMinutes(10), traces.Until);
+    }
+
+    [Fact]
+    public async Task Fetch_TheMarginStillApplies_WhenTheWindowIsWellInsideTheRetention()
+    {
+        var secrets = new FakeSecretStore();
+        await secrets.SetCredentialAsync("t1", VendorCatalog.GeminiEnterprise.Id, CredentialJson());
+        var traces = new FakeTraces();
+        var source = new GeminiEnterpriseTurnSource(secrets, new FakeAudit(), traces, new FakeSettings(), new FixedClock(From.AddDays(2)));
+
+        await source.FetchTurnsAsync("t1", From, To, null, TestContext.Current.CancellationToken);
+
+        Assert.Equal(From.AddMinutes(-10), traces.Since);
     }
 
     [Fact]
@@ -187,6 +233,11 @@ public class GeminiEnterpriseTurnSourceTests
     [Fact]
     public void TheSource_IsTheGeminiVendors() =>
         Assert.Equal(VendorCatalog.GeminiEnterprise.Id, new GeminiEnterpriseTurnSource(new FakeSecretStore(), new FakeAudit(), new FakeTraces(), new FakeSettings()).VendorId);
+
+    private sealed class FixedClock(DateTime utc) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => new(utc, TimeSpan.Zero);
+    }
 
     private sealed class FakeAudit : IGeminiAuditLogRepository
     {
