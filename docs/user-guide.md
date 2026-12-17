@@ -159,7 +159,8 @@ reads; `turns label` sets one afterwards on turns already stored, by the time Go
 The output is **counts and warnings only**, never a prompt or a user: turns read, how many had a trace, and anything worth knowing
 (observability off, prompts replaced by a placeholder because content logging is off, settings that could not be read). A turn with no
 trace is stored with its calls and tokens unknown, which usually means the trace had not arrived yet or traces are sampled; pulling again
-later fills it in. `turns pull` is separate from `extract` and is not part of the daily run.
+later fills it in. `turns pull` is separate from `extract` and is not part of the daily run. The turn clients (issues #123 and #124) will refuse a project, location or app id with anything but letters, digits and
+`_ . : -` before building a request, as the licence roster already does for its ids.
 
 **Looking at the stored turns.** `turns list` shows them in a table (when, who, the mode, the model the log recorded, the models that
 actually ran, calls, tokens, seconds, run label); it **never shows a prompt**. `turns export` writes a CSV for evaluators:
@@ -173,12 +174,13 @@ Both take `--since`/`--until` (UTC, the same forms as `turns pull`, any age beca
 before `--until`), `--user` and `--run-label` to narrow the turns. The export has one row per turn: time, trace id, user, mode, requested
 and logged model, answer state, run label, whether it was traced, calls, tokens, duration, the **model chain** (`model-a > model-b`, the
 models that ran in order), every step, the session id, the prompt length, the **prompt text where it was stored**, and links to the raw
-trace and log entry in Google's console. A turn with no trace has blank calls and tokens (unknown, not zero). It writes under
-`artifacts/` by default (not committed to git) and will not overwrite an existing file without `--force`; `--no-prompts` leaves the prompt
+trace and log entry in Google's console. A turn with no trace has blank calls and tokens (unknown, not zero). It writes to
+`artifacts/turns-<tenant>-<date and time>.csv` by default, which is relative to the folder you run the command from (git ignores `artifacts/` only when that is the repository root, so give `--out` a path
+you know is safe otherwise); the full path is printed. It never leaves a half-written file, and will not overwrite an existing file without `--force`; `--no-prompts` leaves the prompt
 column empty, and `--no-links` leaves the links out. **The file holds user identities and prompts: keep it out of anything you commit or
-share.** Cells a spreadsheet could read as a formula (starting `=`, `+`, `-`, `@`) are prefixed with an apostrophe so a prompt cannot run
-as one. The console links are built when the file is written from the project in the tenant's credential; their URL forms are unverified. The turn clients (issues #123 and #124) will refuse a project, location or app id with anything but letters, digits and
-`_ . : -` before building a request, as the licence roster already does for its ids.
+share.** Cells a spreadsheet could read as a formula (starting `=`, `+`, `-`, `@`, a tab or a carriage return) are prefixed with an
+apostrophe so a prompt cannot run as one: the apostrophe stays visible in Excel and means a prompt that really begins with one of those
+characters (a bullet `- like this`) shows with a leading `'`, so strip it when matching prompts against a benchmark set. The console links are built when the file is written from the project in the tenant's credential; their URL forms are unverified.
 
 #### Which billing lines count, and the "not counted" warning
 

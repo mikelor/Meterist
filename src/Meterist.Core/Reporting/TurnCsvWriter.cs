@@ -63,7 +63,8 @@ public static class TurnCsvWriter
                 options.IncludePrompts ? turn.PromptText ?? string.Empty : string.Empty,
                 options.TraceLink?.Invoke(turn) ?? string.Empty,
                 options.LogLink?.Invoke(turn) ?? string.Empty,
-            ]);
+            ],
+            numeric: true);
             count++;
         }
 
@@ -87,9 +88,14 @@ public static class TurnCsvWriter
         return text.IndexOfAny([',', '"', '\r', '\n']) >= 0 ? "\"" + text.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"" : text;
     }
 
-    private static void WriteRow(TextWriter writer, IReadOnlyList<string> cells)
+    // Columns that hold a count: written as they are when they are a plain non-negative whole number, so a number is never
+    // mistaken for text, and escaped like any other cell when it is not.
+    private static readonly HashSet<int> NumericColumns = [9, 10, 11, 12, 16];
+
+    private static void WriteRow(TextWriter writer, IReadOnlyList<string> cells, bool numeric = false)
     {
-        writer.Write(string.Join(',', cells.Select(Cell)));
+        writer.Write(string.Join(',', cells.Select((c, i) =>
+            numeric && NumericColumns.Contains(i) && c.Length > 0 && c.All(char.IsAsciiDigit) ? c : Cell(c))));
         writer.Write("\r\n");
     }
 }

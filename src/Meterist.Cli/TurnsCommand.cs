@@ -218,13 +218,25 @@ internal static class TurnsCommand
             try
             {
                 var query = BuildQuery(tenantId, vendor, parseResult, readSinceOption, readUntilOption, readUserOption, readLabelOption);
+                var limit = parseResult.GetValue(limitOption);
+                if (limit < 1)
+                {
+                    AnsiConsole.MarkupLine("[red]--limit must be 1 or more.[/]");
+                    return 1;
+                }
+
                 var turns = await repository.QueryAsync(query, cancellationToken);
-                WriteList(turns, tenantId, vendor, query, Math.Max(1, parseResult.GetValue(limitOption)));
+                WriteList(turns, tenantId, vendor, query, limit);
                 return 0;
             }
             catch (InvalidOperationException ex)
             {
                 AnsiConsole.MarkupLine($"[red]{Markup.Escape(ex.Message)}[/]");
+                return 1;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                AnsiConsole.MarkupLine($"[red]The list failed ({Markup.Escape(ex.GetType().Name)}); nothing more is shown because turn data is sensitive.[/]");
                 return 1;
             }
         });
@@ -280,9 +292,10 @@ internal static class TurnsCommand
                     path = Path.Combine("artifacts", $"turns-{SafeFileName(tenantId)}-{DateTime.UtcNow:yyyyMMdd-HHmm}.csv");
                 }
 
-                if (File.Exists(path) && !parseResult.GetValue(forceOption))
+                var force = parseResult.GetValue(forceOption);
+                if (File.Exists(path) && !force)
                 {
-                    AnsiConsole.MarkupLine($"[red]{Markup.Escape(path)} already exists.[/] Use --force to overwrite it or --out for another file.");
+                    AnsiConsole.MarkupLine($"[red]{Markup.Escape(Path.GetFullPath(path))} already exists.[/] Use --force to overwrite it or --out for another file.");
                     return 1;
                 }
 
@@ -297,9 +310,13 @@ internal static class TurnsCommand
                     {
                         var credential = await GeminiCredentialLoader.LoadAsync(
                             scope.ServiceProvider.GetRequiredService<ISecretStore>(), tenantId, cancellationToken);
-                        project = credential.DiscoveryEngineProjectId;
+                        project = GeminiIdentifiers.IsSafe(credential.DiscoveryEngineProjectId) ? credential.DiscoveryEngineProjectId : null;
+                        if (project is null)
+                        {
+                            linksNote = " The credential has no usable DiscoveryEngineProjectId, so the file has no console links.";
+                        }
                     }
-                    catch (InvalidOperationException)
+                    catch (Exception ex) when (ex is InvalidOperationException or System.Security.Cryptography.CryptographicException or IOException)
                     {
                         linksNote = " The credential could not be read, so the file has no console links.";
                     }
@@ -312,23 +329,13 @@ internal static class TurnsCommand
                     LogLink = project is null ? null : t => GeminiConsoleLinks.LogEntryUrl(project, t.LogInsertId, t.OccurredAt),
                 };
 
-                var directory = Path.GetDirectoryName(Path.GetFullPath(path));
-                if (!string.IsNullOrEmpty(directory))
-                {
-                    Directory.CreateDirectory(directory);
-                }
-
-                int written;
-                await using (var stream = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None))
-                await using (var writer = new StreamWriter(stream, new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: true)))
-                {
-                    written = TurnCsvWriter.Write(writer, turns, options);
-                }
+                // Written to a temporary file and moved into place, so a failure never leaves a partial file that may hold prompts.
+                var (fullPath, written) = TurnExportFile.Write(path, force, turns, options);
 
                 var withPrompts = options.IncludePrompts ? turns.Count(t => !string.IsNullOrEmpty(t.PromptText)) : 0;
                 AnsiConsole.MarkupLine(
                     $"[bold]Meterist[/] — wrote {written} turn(s) for [yellow]{Markup.Escape(tenantId)}[/] / {Markup.Escape(vendor.DisplayName)}, "
-                    + $"{Utc(query.Since!.Value)} to {Utc(query.Until!.Value)} UTC, to {Markup.Escape(path)}.");
+                    + $"{Utc(query.Since!.Value)} to {Utc(query.Until!.Value)} UTC, to {Markup.Escape(fullPath)}.");
                 AnsiConsole.MarkupLine(
                     $"  [yellow]The file holds user identities{(withPrompts > 0 ? $" and the prompt text of {withPrompts} turn(s)" : string.Empty)}: keep it out of "
                     + $"anything you commit or share.[/]{Markup.Escape(linksNote)}");
@@ -339,10 +346,11 @@ internal static class TurnsCommand
                 AnsiConsole.MarkupLine($"[red]{Markup.Escape(ex.Message)}[/]");
                 return 1;
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                // The path is the operator's own and safe to show; the exception text is not needed.
-                AnsiConsole.MarkupLine($"[red]The file could not be written ({Markup.Escape(ex.GetType().Name)}). Check the path and its permissions.[/]");
+                // Something unvetted (the database, the file system, a bad --out): only its type is shown, because what it carries is
+                // not known to be free of turn data.
+                AnsiConsole.MarkupLine($"[red]The export failed ({Markup.Escape(ex.GetType().Name)}); nothing more is shown because turn data is sensitive. Check the path and its permissions.[/]");
                 return 1;
             }
         });

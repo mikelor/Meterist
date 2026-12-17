@@ -123,6 +123,13 @@ public class TurnPullWindowTests
     }
 
     [Fact]
+    public void ADateAtTheStartOfTime_IsRefusedAsAWindow_NotACrash()
+    {
+        Assert.Throws<InvalidOperationException>(() => TurnPullWindow.ResolveForQuery(null, "0001-01-01", Now));
+        Assert.Throws<InvalidOperationException>(() => TurnPullWindow.ResolveForPull(null, "0001-01-01", Now));
+    }
+
+    [Fact]
     public void ResolveForStored_NeedsBothEnds_AndAllowsAnyAge()
     {
         Assert.Contains("Both --since and --until", Assert.Throws<InvalidOperationException>(() => TurnPullWindow.ResolveForStored("1d", null, Now)).Message);

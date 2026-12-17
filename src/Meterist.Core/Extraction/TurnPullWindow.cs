@@ -86,7 +86,7 @@ public static partial class TurnPullWindow
     public static (DateTime Since, DateTime Until) ResolveForPull(string? since, string? until, DateTime nowUtc)
     {
         var end = string.IsNullOrWhiteSpace(until) ? nowUtc : Parse(until, nowUtc, "--until");
-        var start = string.IsNullOrWhiteSpace(since) ? end - DefaultLookback : Parse(since, nowUtc, "--since");
+        var start = string.IsNullOrWhiteSpace(since) ? Minus(end, DefaultLookback) : Parse(since, nowUtc, "--since");
 
         // The log has nothing after now, and asking past it only widens the query.
         if (end > nowUtc)
@@ -107,7 +107,7 @@ public static partial class TurnPullWindow
     public static (DateTime Since, DateTime Until) ResolveForQuery(string? since, string? until, DateTime nowUtc)
     {
         var end = string.IsNullOrWhiteSpace(until) ? nowUtc : Parse(until, nowUtc, "--until");
-        var start = string.IsNullOrWhiteSpace(since) ? end - DefaultLookback : Parse(since, nowUtc, "--since");
+        var start = string.IsNullOrWhiteSpace(since) ? Minus(end, DefaultLookback) : Parse(since, nowUtc, "--since");
         if (end <= start)
         {
             throw new InvalidOperationException("The end of the window must be after its start.");
@@ -139,6 +139,9 @@ public static partial class TurnPullWindow
     }
 
     // Lowercase only: "30M" would otherwise read as minutes when someone may mean months.
+    // A date near the start of time minus a day would throw; it is clamped instead, and then fails the window checks like any other.
+    private static DateTime Minus(DateTime time, TimeSpan span) => time < DateTime.MinValue + span ? DateTime.MinValue : time - span;
+
     [GeneratedRegex(@"^(?<n>[0-9]{1,6})(?<u>[mhdw])\z")]
     private static partial Regex Relative();
 
