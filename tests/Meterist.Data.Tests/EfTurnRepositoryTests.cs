@@ -471,4 +471,25 @@ public class EfTurnRepositoryTests : IDisposable
         Assert.Single(await _repository.QueryAsync(new TurnQuery("t2", Vendor), ct));   // another tenant is untouched
         Assert.Single(await _repository.QueryAsync(new TurnQuery("t1", VendorCatalog.ClaudeEnterprise.Id), ct));   // and so is another vendor
     }
+
+    [Fact]
+    public async Task CountForPurge_ATurnExactlyAtTheCutoffIsNotIncluded_AndAnEmptyPromptCountsAsText()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var cutoff = T0.AddHours(1);
+        await _repository.UpsertAsync("t1", Vendor,
+        [
+            Turn(trace: "before", at: cutoff.AddTicks(-1), prompt: "synthetic prompt", steps: Call(0, "model-a", 1, 1)),
+            Turn(trace: "at", at: cutoff, prompt: "synthetic prompt"),
+            Turn(trace: "empty-text", at: T0, prompt: ""),
+        ], ct);
+
+        Assert.Equal(2, await _repository.CountForPurgeAsync("t1", Vendor, cutoff, textOnly: false, ct));   // "at" is not before itself
+        Assert.Equal(2, await _repository.CountForPurgeAsync("t1", Vendor, cutoff, textOnly: true, ct));    // the empty string is stored text, counted and cleared alike
+        Assert.Equal(2, await _repository.PurgeAsync("t1", Vendor, cutoff, textOnly: true, ct));
+
+        Assert.Equal(2, await _repository.PurgeAsync("t1", Vendor, cutoff, textOnly: false, ct));
+        Assert.Equal(0, await _context.AssistantTurnSteps.CountAsync(ct));   // the cascade removed every step: this was the only tenant
+        Assert.Equal(["at"], (await All()).Select(t => t.TraceId));
+    }
 }

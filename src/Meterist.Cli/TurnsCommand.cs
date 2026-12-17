@@ -391,15 +391,20 @@ internal static class TurnsCommand
 
             try
             {
+                // A --before that was given but is blank must not quietly mean "no cutoff": that would purge everything, and a script
+                // with an empty variable would do exactly that.
                 DateTime? before = null;
-                if (!string.IsNullOrWhiteSpace(parseResult.GetValue(beforeOption)))
+                var beforeText = parseResult.GetValue(beforeOption);
+                if (beforeText is not null)
                 {
-                    before = TurnPullWindow.Parse(parseResult.GetValue(beforeOption)!, DateTime.UtcNow, "--before");
+                    before = TurnPullWindow.Parse(beforeText, DateTime.UtcNow, "--before");
                 }
 
                 var count = await repository.CountForPurgeAsync(tenantId, vendor.Id, before, textOnly, cancellationToken);
                 var what = textOnly ? "clear the prompt text of" : "delete";
-                var scopeText = before is { } cutoff ? $" logged before {Utc(cutoff)} UTC" : string.Empty;
+                var scopeText = before is { } cutoff
+                    ? $" logged before {Utc(cutoff)} UTC" + (cutoff > DateTime.UtcNow ? " (a time in the future, so that is every turn)" : string.Empty)
+                    : string.Empty;
                 if (count == 0)
                 {
                     AnsiConsole.MarkupLine(
@@ -421,8 +426,9 @@ internal static class TurnsCommand
 
                     if (!AnsiConsole.Confirm("Go ahead?", defaultValue: false))
                     {
+                        // Not 0: a script that asked for a purge and did not get one should be able to tell.
                         AnsiConsole.MarkupLine("Nothing was changed.");
-                        return 0;
+                        return 1;
                     }
                 }
 
