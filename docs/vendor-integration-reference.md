@@ -926,10 +926,12 @@ not adopted.
   used yet):**
   - A Cloud Logging **log sink** to BigQuery (Google blog, 2026-07-15) lands
     the `discoveryengine.googleapis.com` user-activity log with the user
-    identity in `useriamprincipal`; it is the realistic source of per-user
-    request counts. Its column schema is **unverified**, and setting it up
+    identity in `useriamprincipal`. Its column schema is **unverified**, and setting it up
     creates a sink in the client's cloud project, which needs the client's
-    agreement (issue #36).
+    agreement. **Superseded as the primary path (2026-12-16, issue #36):** Meterist reads the log and
+    Cloud Trace directly instead, with no change to the client's project; see
+    "User-activity log and Cloud Trace" below. The sink is kept only as an optional fallback for history
+    older than the 30-day retention (issue #132).
   - `analytics:exportMetrics` (v1alpha) writes the last 30 days of aggregate
     adoption and seat metrics to a BigQuery table; quota is 5 calls per day
     per project and each export covers a rolling 30 days, so it must be called
@@ -965,6 +967,84 @@ not adopted.
   Gateway** billing started **Jul 13, 2026** ($0.085/vCPU-hour, billed as
   Agent Compute); **Memory Bank/Sessions** billing starts **Sep 1, 2026**
   (Agent Storage $0.30/GiB-month + read/write compute).
+
+#### User-activity log and Cloud Trace (researched 2026-12-16, issues #36 and #120)
+
+This is the data behind the model-selection evaluation epic (#120): which prompt a person sent, which model the engine
+ran (including when the Auto model picker chooses), and the tokens each model call used. It is evaluation data, not
+billing: it does not change any spend figure, and no token-driven per-user Gemini charge has been identified. Findings below
+came from the owner's manual spike on a test tenant with **content logging on** and the **owner's own identity**, not a
+least-privilege service account. Nothing here has been run from Meterist yet, so statements about what Meterist "will" do describe the plan in epic #120.
+
+**Turning it on (Meterist never does this; it is a client-side setting).** A Discovery Engine v1alpha Engine PATCH with
+`?updateMask=observabilityConfig` and a body that sends both `observabilityEnabled` and `sensitiveLoggingEnabled`. The
+host is `<location>-discoveryengine.googleapis.com`, or `discoveryengine.googleapis.com` for `global`. Per Google's
+reference, `observabilityEnabled=false` makes the other flags ignored, and `sensitiveLoggingEnabled=false` sanitizes the
+sensitive fields (prompts and responses). Meterist is a read-only consumer and, by rule, will never send a PATCH.
+
+**The audit log.** `projects/<project>/logs/discoveryengine.googleapis.com%2Fgemini_enterprise_user_activity`. Each
+assistant turn is one entry whose `jsonPayload.logMetadata.methodName` is `StreamAssist`.
+
+| Needed | Where it is read |
+|---|---|
+| App | `jsonPayload.request.name`, `.../engines/<ID>/assistants/default_assistant` |
+| User | the entry's `userIamPrincipal` (`request.userInfo.userId` and `userPseudoId` were missing) |
+| Selection mode | `jsonPayload.response.modelInfo.modelSelectionMode`: `MODEL_SELECTION_MODE_AUTO` or `MODEL_SELECTION_MODE_EXPLICIT` |
+| Model that ran | `jsonPayload.response.modelInfo.model`; `requestedModel` appears only on Explicit turns |
+| Trace | `trace`, observed as a bare trace ID; Cloud Logging normally returns `projects/<project>/traces/<id>`, so the join must accept both forms |
+| Span join key | `assistToken` (equals the span label `gemini_enterprise.assist_token`) |
+| Prompt | `jsonPayload.request.query.parts[].text` (also `query.text`), present only with content logging on |
+| Answer state | `answer.state`, listed in Google's field list for `StreamAssist` and **not yet seen in the spike** |
+| Response text | `serviceTextReply`; **Meterist does not read or store it** |
+
+The spike notes record the field names above but not which are top-level `LogEntry` fields (`trace`, `userIamPrincipal` and `assistToken` may be) and which are under `jsonPayload`; the key-paths check in issue #131 settles that. With content logging off the prompt reads as the placeholder `<elided>`. That the user, model and trace fields
+survive in that state is **unverified**; every spike finding was made with content logging on.
+
+**Token usage.** Cloud Logging and Cloud Monitoring do not carry it: Monitoring has no token metric, its `model_id` is
+wrong for Auto turns, and its counts do not reconcile with the log, so it is unusable for attribution. Tokens come from
+**Cloud Trace v1** `traces.list` with `filter=span:generate_content`, `view=COMPLETE` and `pageSize=100`. A turn's spans
+are `AssistantService/StreamAssist` (root), then `invoke_agent core_assistant`, then `generate_content <model>` once per
+model call, plus `execute_tool`, `invoke_connector` and `DiscoverySearchService/Search`. A `generate_content <model>` span
+has the labels `gen_ai.request.model`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`,
+`gemini_enterprise.assist_token` and `cloud.resource.id` (which contains the engine and agent, so the app is matched
+client-side). Span labels can contain raw control characters, which must be cleaned before JSON parsing; the v1 `spanId`
+is decimal.
+
+**Join and quirks.** The trace ID joins the audit entry, the (unread) `gen_ai` log and the spans. On one Auto turn the
+audit entry's model (`gemini-3.6-flash`) differed from its spans' `gen_ai.request.model` (`gemini-3.5-flash`), so
+Meterist will keep both and overwrite neither. One 24-hour sample on a test tenant had 36 turns, 141 model calls and about
+10.2 million input tokens. Cache-read and reasoning tokens appear only in the `gen_ai` log, which Meterist does not read
+(it holds full prompts and tool, email and document content); reconsidering that is issue #133.
+
+**Retention: 30 days** for traces and for default-bucket logs, the same hazard as the ChatGPT `COSTS` export. Pulls must
+run at least monthly, and rows already stored are never degraded by a later, thinner read.
+
+**Roles.** Google's usage-audit page says reading the log needs Logs Viewer (`roles/logging.viewer`) and enabling it needs
+a Discovery Engine admin role. A Trace read role (probably `roles/cloudtrace.user`) and a Discovery Engine viewer role for
+reading the Engine settings are assumed, not confirmed. If the log sits in a log type or bucket that needs private-log access, `roles/logging.privateLogViewer` may also be required. **Unverified; to settle with the real least-privilege service account.**
+
+**User identity under workforce identity federation.** Google's IAM audit examples show the workforce principal as
+`principal://iam.googleapis.com/locations/global/workforcePools/<pool>/subject/<id>`, and `principalEmail` as an email.
+Meterist will parse the part after `/subject/`, lowercase it, and fall back to the whole value. Whether `userIamPrincipal`
+in this log has that form, and whether the parsed subject equals the roster's `userPrincipal` email, is **unverified**
+(issue #131).
+
+**Open questions (all unverified).**
+1. The IAM roles above, on a least-privilege service account.
+2. The `userIamPrincipal` format under the tenant's workforce pool.
+3. Whether the audit entry carries a session ID (`answer.name` may embed one), whether the diagnostic link shown per
+   prompt and response can be derived from logged fields, and whether thumbs feedback is logged (issue #131).
+4. Trace sampling: what share of turns have spans, and the resulting audit-to-trace join rate.
+5. Logging and Trace read quotas at a larger tenant (Logging reads are limited per minute).
+6. The Cloud Trace and Logs Explorer deep-link URL formats.
+7. Whether a GET on the Engine returns `observabilityConfig` (Google's pages show the PATCH).
+8. Whether custom agents log through `StreamAssist`; v1 covers `default_assistant` only.
+9. Which fields survive with content logging off.
+
+Sources: Google's [observability settings](https://docs.cloud.google.com/gemini/enterprise/docs/manage-observability-settings),
+[ObservabilityConfig reference](https://docs.cloud.google.com/gemini/enterprise/docs/reference/rest/v1alpha/ObservabilityConfig),
+[usage audit logs](https://docs.cloud.google.com/gemini/enterprise/docs/set-up-usage-audit-logs) and
+[workforce identity audit log examples](https://docs.cloud.google.com/iam/docs/audit-logging/examples-workforce-identity).
 
 ---
 

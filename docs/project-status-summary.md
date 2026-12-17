@@ -20,7 +20,7 @@ audits it, and produces reports for several client organizations (tenants).
 | Claude Enterprise | ✅ Live-verified for both tenants | Seat fee from the rate configuration plus native per-user dollar usage from the Analytics API (`/analytics/cost`, with a setting to fall back to the older endpoint). For one tenant, a month's extracted usage matched the invoiced "extra usage units" line exactly, and the seat-fee proration matched the annual contract math. Also: the member roster, vendor-reported active users and seat counts, per-person activity, and spend-limit snapshots |
 | Claude API Platform | ✅ Live-verified | Real dollar cost from the analytics API, attributed per person where personal or service-account keys are used (legacy workspace keys attribute only to the key). Pure usage pricing, so no seat fee, and a day with no usage has no record |
 | ChatGPT Enterprise | ✅ Live-verified | Seat fee plus usage. The Daily Usage API (per user, per day) is the source of record, and a stored usage figure is never lowered by a later pull. The `COSTS` compliance-log export, which keeps about 29 days, is a cross-check over the most recent days. Also: the member roster and spend controls |
-| Gemini Enterprise | ✅ Live-verified for spend | Aggregate SKU-level dollars from the BigQuery billing export, with a per-kind breakdown (tax and support recorded but never counted). The licence roster is built from Google's reference but not yet run live. Per-person activity needs a log sink that is not set up (#36) |
+| Gemini Enterprise | ✅ Live-verified for spend | Aggregate SKU-level dollars from the BigQuery billing export, with a per-kind breakdown (tax and support recorded but never counted). The licence roster is built from Google's reference but not yet run live. Per-turn model and prompt capture for evaluation (not billing) is planned as epic #120, reading the user-activity log and Cloud Trace directly with no change to the client's project |
 
 **Multi-tenancy is proven, not just designed.** Two real tenants each have independently configured, DPAPI-encrypted
 credentials, rates and data in one shared database, confirmed through live extraction runs and not only unit tests.
@@ -85,8 +85,10 @@ command (#9) and the split by model or workspace (#4).
   weeks, or leave it?
 - **Contract term and renewal.** Renewals are entered by hand with `rates set`, and nothing reminds anyone that a term is
   ending. A stored term and a reminder are scoped in `vnext-contract-model.md` (#89); build them only when wanted.
-- **Gemini per-person activity.** It needs a log sink in the client's Google Cloud project (#36), which needs the client's
-  agreement. Until then Gemini has spend and, once its roster runs live, seats, but no per-person view.
+- **Gemini per-person activity.** Planned as the model-selection evaluation epic (#120): Meterist reads the user-activity log
+  and Cloud Trace directly with the tenant's service account, so nothing is created in the client's project (the log sink is
+  only an optional fallback for history older than 30 days, #132). Until it is built Gemini has spend and, once its roster
+  runs live, seats, but no per-person view.
 
 ---
 
@@ -99,4 +101,4 @@ command (#9) and the split by model or workspace (#4).
 4. **Decide the Trend handling (#106)** before quoting Trend figures for a vendor whose usage has stopped.
 5. **Decide whether to build the vendor-total reconciliation (#9)** once a tolerance per vendor is agreed.
 6. **Split spend by model or workspace (#4)** if a client asks for chargeback.
-7. **Revisit the Gemini activity spike (#36)** when a client agrees to the log sink; per-person Gemini cost (#39) depends on it.
+7. **Build the Gemini turn capture (epic #120)**; per-person Gemini cost (#39) is deferred until a tenant has token-driven Gemini spend.

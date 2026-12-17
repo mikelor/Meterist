@@ -171,8 +171,20 @@ Status key: ✅ delivered · 🟡 partly delivered · 🔵 open (issue number wh
 
 ### Gemini Enterprise (epic #33)
 
-Sprint 4: 🔵 a spike on the user-activity log sink to BigQuery (#36, prepared, waiting on a client's agreement), ✅ the licence roster (#37, built from Google's reference, not yet run live), 🔵 adoption metrics
-(#38) and an estimated per-user cost from activity share (#39). Per-user Gemini dollars will always be labelled estimated.
+Sprint 4: ✅ the licence roster (#37, built from Google's reference, not yet run live), 🔵 adoption metrics
+(#38) and an estimated per-user cost from token share (#39, now deferred: no per-user token-driven Gemini charge has been
+identified, so there is nothing to allocate). Per-user Gemini dollars will always be labelled estimated.
+The log-sink spike (#36) is replaced by a docs close-out: Meterist will read the Cloud Logging user-activity log and
+Cloud Trace directly with the tenant's service account, with no change to the client's project (the sink stays only as an
+optional fallback, #132).
+
+**Model-selection evaluation (epic #120).** A separate, non-billing capability: for each Gemini Enterprise assistant
+turn, store the prompt, the model or models that actually ran (including when Auto picks), the tokens each call used and
+the trace that links the turn to the raw logs, so a team of evaluators running a known benchmark prompt set can see how
+the engine responded. It is evaluation tooling for test tenants: prompt text is stored only when a per-tenant setting is
+on, never leaves the evaluator report and export, and responses are not stored. No per-model prices, no model tiers and
+no cross-vendor comparison for now (all three are deferred). See [`architecture.md`](architecture.md) §5.4 and the
+Gemini section of [`vendor-integration-reference.md`](vendor-integration-reference.md).
 
 ### Deferred by choice
 
