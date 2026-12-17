@@ -30,6 +30,8 @@ public sealed partial class HttpGeminiTraceRepository : IGeminiTraceRepository
 
     public const string RootSpanName = "AssistantService/StreamAssist";
 
+    // View COMPLETE returns every span with every label, so a page is large. Cloud Trace documents no maximum, and whether a page of 100 arrives
+    // inside the standard resilience handler's attempt timeout is untested against a live project; the loop follows whatever the server returns.
     private const int PageSize = 100;
 
     // Backstop against a token loop. Reaching it throws rather than returning what was read so far.
@@ -147,8 +149,13 @@ public sealed partial class HttpGeminiTraceRepository : IGeminiTraceRepository
 
             if (string.IsNullOrEmpty(next))
             {
-                _logger.LogDebug("Read {Count} turn traces ({Other} for other apps, {Skipped} skipped).", traces.Count, otherApp, skipped);
-                return new TraceReadResult { Traces = traces, OtherAppTraces = otherApp, SkippedTraces = skipped };
+                // startTime and endTime are inclusive and match traces that overlap the window, so one trace can come back twice.
+                var unique = traces
+                    .GroupBy(t => t.TraceId, StringComparer.Ordinal)
+                    .Select(g => g.OrderByDescending(t => t.Steps.Count).First())
+                    .ToList();
+                _logger.LogDebug("Read {Count} turn traces ({Other} for other apps, {Skipped} skipped).", unique.Count, otherApp, skipped);
+                return new TraceReadResult { Traces = unique, OtherAppTraces = otherApp, SkippedTraces = skipped };
             }
 
             if (string.IsNullOrWhiteSpace(next))
@@ -180,8 +187,9 @@ public sealed partial class HttpGeminiTraceRepository : IGeminiTraceRepository
             return null;
         }
 
-        var traceId = Str(trace, "traceId");
-        if (string.IsNullOrWhiteSpace(traceId))
+        // The id is later used as a key, in a link and in a 128-character column, so only a plain id is accepted.
+        var traceId = Str(trace, "traceId")?.Trim();
+        if (!GeminiIdentifiers.IsSafe(traceId))
         {
             return null;
         }
@@ -190,6 +198,7 @@ public sealed partial class HttpGeminiTraceRepository : IGeminiTraceRepository
         var namedApps = new HashSet<string>(StringComparer.Ordinal);
         DateTime? rootStart = null;
         long? rootDuration = null;
+        var haveRoot = false;
         DateTime? earliest = null;
 
         if (trace.TryGetProperty("spans", out var spans) && spans.ValueKind == JsonValueKind.Array)
@@ -220,8 +229,14 @@ public sealed partial class HttpGeminiTraceRepository : IGeminiTraceRepository
 
                 if (string.Equals(name, RootSpanName, StringComparison.Ordinal))
                 {
-                    rootStart ??= start;
-                    rootDuration ??= duration;
+                    // More than one root is unexpected; the earliest one speaks for the turn, with its own start and length together.
+                    if (!haveRoot || (start is not null && (rootStart is null || start < rootStart)))
+                    {
+                        rootStart = start;
+                        rootDuration = duration;
+                        haveRoot = true;
+                    }
+
                     continue;
                 }
 
@@ -239,17 +254,23 @@ public sealed partial class HttpGeminiTraceRepository : IGeminiTraceRepository
             return null;
         }
 
-        // Stable: spans with the same start (or none) keep the order the API gave them.
+        // Cloud Trace does not promise an order for spans, and parallel calls can start at the same moment. Ties are broken by what
+        // the step is, so the same trace read twice always gives the same ordinals and a re-read is not mistaken for a change.
         var ordered = steps
             .OrderBy(s => s.Step.StartedAt is null ? 1 : 0)
             .ThenBy(s => s.Step.StartedAt)
+            .ThenBy(s => (int)s.Step.Kind)
+            .ThenBy(s => s.Step.Name, StringComparer.Ordinal)
+            .ThenBy(s => s.Step.DurationMs ?? -1)
+            .ThenBy(s => s.Step.InputTokens ?? -1)
+            .ThenBy(s => s.Step.OutputTokens ?? -1)
             .ThenBy(s => s.Index)
             .Select(s => s.Step)
             .ToList();
 
         return new TurnTrace
         {
-            TraceId = traceId.Trim(),
+            TraceId = traceId!,
             StartedAt = rootStart ?? earliest,
             DurationMs = rootDuration,
             Steps = ordered,
@@ -261,9 +282,10 @@ public sealed partial class HttpGeminiTraceRepository : IGeminiTraceRepository
         if (name.StartsWith("generate_content", StringComparison.Ordinal))
         {
             var model = Label(span, "gen_ai.request.model");
-            if (string.IsNullOrWhiteSpace(model))
+            if (string.IsNullOrWhiteSpace(model) && name.StartsWith("generate_content ", StringComparison.Ordinal))
             {
-                model = name["generate_content".Length..].Trim();
+                // Only "generate_content <model>" names a model; a span like "generate_content_stream" without the label does not.
+                model = name["generate_content ".Length..].Trim();
             }
 
             return new TraceStep
@@ -305,7 +327,17 @@ public sealed partial class HttpGeminiTraceRepository : IGeminiTraceRepository
         });
     }
 
-    private static string Truncate(string value) => value.Length <= MaxNameLength ? value : value[..MaxNameLength];
+    private static string Truncate(string value)
+    {
+        if (value.Length <= MaxNameLength)
+        {
+            return value;
+        }
+
+        // Do not cut a surrogate pair in half.
+        var length = char.IsHighSurrogate(value[MaxNameLength - 1]) ? MaxNameLength - 1 : MaxNameLength;
+        return value[..length];
+    }
 
     private static string Timestamp(DateTime utc) => utc.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
 
@@ -372,7 +404,8 @@ public sealed partial class HttpGeminiTraceRepository : IGeminiTraceRepository
         if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.BadRequest)
         {
             throw new InvalidOperationException(
-                $"The Cloud Trace read returned {(int)response.StatusCode}. Check DiscoveryEngineProjectId in the credential.");
+                $"The Cloud Trace read returned {(int)response.StatusCode}. Check DiscoveryEngineProjectId in the credential; a 400 can "
+                + "also mean the window or filter was rejected.");
         }
 
         response.EnsureSuccessStatusCode();

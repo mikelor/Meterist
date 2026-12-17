@@ -186,7 +186,7 @@ public sealed partial class HttpGeminiAuditLogRepository : IGeminiAuditLogReposi
         }
 
         var traceId = NormalizeTrace(Str(entry, "trace"));
-        if (traceId is null
+        if (!GeminiIdentifiers.IsSafe(traceId)   // the id becomes a key, a link and a 128-character column
             || !DateTimeOffset.TryParse(
                 Str(entry, "timestamp"), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var when)
             || !entry.TryGetProperty("jsonPayload", out var payload)

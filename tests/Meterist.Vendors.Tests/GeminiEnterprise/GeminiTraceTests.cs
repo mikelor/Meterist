@@ -114,6 +114,28 @@ public class GeminiTraceTests
     }
 
     [Fact]
+    public async Task Read_TheSameSpansInAnyOrder_GiveTheSameSteps_EvenWhenTheyStartTogether()
+    {
+        // Two parallel model calls and a tool that all start at the same moment; Cloud Trace promises no order.
+        var a = GenerateSpan("model-a", "2026-12-01T10:00:01Z", "2026-12-01T10:00:02Z", "100", "10");
+        var b = GenerateSpan("model-b", "2026-12-01T10:00:01Z", "2026-12-01T10:00:02Z", "200", "20");
+        var tool = Span("execute_tool lookup", "2026-12-01T10:00:01Z", "2026-12-01T10:00:01.5Z");
+
+        async Task<IReadOnlyList<string>> Names(params string[] spans)
+        {
+            using var server = WireMockServer.Start();
+            Respond(server, Page(Trace("trace-1", spans)));
+            var result = await Repository(server).ListTurnTracesAsync(Credential(), From, To, TestContext.Current.CancellationToken);
+            return [.. result.Traces[0].Steps.Select(s => $"{s.Kind}:{s.Name}:{s.InputTokens}")];
+        }
+
+        var forward = await Names(a, b, tool);
+        Assert.Equal(forward, await Names(tool, b, a));
+        Assert.Equal(forward, await Names(b, a, tool));
+        Assert.Equal(3, forward.Count);
+    }
+
+    [Fact]
     public async Task Read_NeverCopiesAnyLabelOtherThanTheAllowlist()
     {
         using var server = WireMockServer.Start();
@@ -196,6 +218,78 @@ public class GeminiTraceTests
         var result = await Repository(server).ListTurnTracesAsync(Credential(), From, To, TestContext.Current.CancellationToken);
 
         Assert.Equal("model-a", Assert.Single(Assert.Single(result.Traces).Steps).Name);
+    }
+
+    [Theory]
+    [InlineData("has space")]
+    [InlineData("a/b")]
+    [InlineData("-leading")]
+    public async Task Read_ATraceWhoseIdIsNotAPlainId_IsSkipped(string id)
+    {
+        using var server = WireMockServer.Start();
+        Respond(server, Page(Turn("trace-ok") + "," + Turn(id)));
+
+        var result = await Repository(server).ListTurnTracesAsync(Credential(), From, To, TestContext.Current.CancellationToken);
+
+        Assert.Equal(["trace-ok"], result.Traces.Select(t => t.TraceId));
+        Assert.Equal(1, result.SkippedTraces);
+    }
+
+    [Fact]
+    public async Task Read_ATraceThatComesBackTwice_IsReturnedOnce_WithTheMoreCompleteCopy()
+    {
+        using var server = WireMockServer.Start();
+        var thin = Trace("trace-1", GenerateSpan("model-a", "2026-12-01T10:00:01Z", "2026-12-01T10:00:02Z", "1", "1"));
+        Respond(server, Page(thin + "," + Turn("trace-1")));
+
+        var result = await Repository(server).ListTurnTracesAsync(Credential(), From, To, TestContext.Current.CancellationToken);
+
+        Assert.Equal(5, Assert.Single(result.Traces).Steps.Count);
+    }
+
+    [Fact]
+    public async Task Read_WithTwoRootSpans_TheEarliestSpeaksForTheTurn_WithItsOwnStartAndLength()
+    {
+        using var server = WireMockServer.Start();
+        Respond(server, Page(Trace(
+            "trace-1",
+            Span("AssistantService/StreamAssist", "2026-12-01T10:00:05Z", "2026-12-01T10:00:06Z"),
+            Span("AssistantService/StreamAssist", "2026-12-01T10:00:01Z", "2026-12-01T10:00:04Z"),
+            GenerateSpan("model-a", "2026-12-01T10:00:02Z", "2026-12-01T10:00:03Z", "1", "1"))));
+
+        var result = await Repository(server).ListTurnTracesAsync(Credential(), From, To, TestContext.Current.CancellationToken);
+
+        var trace = Assert.Single(result.Traces);
+        Assert.Equal(new DateTime(2026, 12, 1, 10, 0, 1, DateTimeKind.Utc), trace.StartedAt);
+        Assert.Equal(3000, trace.DurationMs);
+    }
+
+    [Fact]
+    public async Task Read_OnlyGenerateContentWithASpaceNamesAModel_AStreamVariantWithoutALabelIsUnknown()
+    {
+        using var server = WireMockServer.Start();
+        Respond(server, Page(Trace(
+            "trace-1",
+            Span("generate_content_stream", "2026-12-01T10:00:01Z", "2026-12-01T10:00:02Z"),
+            Span("generate_content_stream", "2026-12-01T10:00:03Z", "2026-12-01T10:00:04Z", "\"gen_ai.request.model\": \"model-s\""))));
+
+        var result = await Repository(server).ListTurnTracesAsync(Credential(), From, To, TestContext.Current.CancellationToken);
+
+        Assert.Equal(["unknown", "model-s"], result.Traces[0].Steps.Select(s => s.Name));
+    }
+
+    [Fact]
+    public async Task Read_ALongSpanName_IsTruncatedWithoutSplittingASurrogatePair()
+    {
+        using var server = WireMockServer.Start();
+        var name = "execute_tool " + new string('x', 242) + "\ud83d\ude00tail";   // the emoji straddles the 256-character limit
+        Respond(server, Page(Trace("trace-1", Span(name, "2026-12-01T10:00:01Z", "2026-12-01T10:00:02Z"))));
+
+        var result = await Repository(server).ListTurnTracesAsync(Credential(), From, To, TestContext.Current.CancellationToken);
+
+        var kept = Assert.Single(result.Traces[0].Steps).Name;
+        Assert.True(kept.Length <= 256);
+        Assert.False(char.IsHighSurrogate(kept[^1]));
     }
 
     [Fact]

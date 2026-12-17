@@ -9,6 +9,10 @@ namespace Meterist.Vendors.GeminiEnterprise;
 /// </summary>
 public static partial class GeminiIdentifiers
 {
+    /// <summary>True when the value is a plausible Google Cloud id (or trace id): at most 128 characters of letters, digits and <c>_ . : -</c>, not starting with a symbol.</summary>
+    public static bool IsSafe(string? value) =>
+        !string.IsNullOrWhiteSpace(value) && value.Length <= 128 && SafeId().IsMatch(value);
+
     /// <summary>Returns the value when it is a plausible Google Cloud id, and throws otherwise.</summary>
     public static string RequireSafe(string? value, string setting)
     {

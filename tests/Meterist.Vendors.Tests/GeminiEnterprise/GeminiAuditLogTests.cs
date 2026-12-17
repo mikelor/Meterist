@@ -206,6 +206,18 @@ public class GeminiAuditLogTests
     }
 
     [Fact]
+    public async Task Read_SkipsAnEntryWhoseTraceIdIsNotAPlainId()
+    {
+        using var server = WireMockServer.Start();
+        Respond(server, Page(Entry("trace-ok") + "," + Entry("has space") + "," + Entry(new string('a', 129))));
+
+        var result = await Repository(server).ListTurnEntriesAsync(Credential(), From, To, TestContext.Current.CancellationToken);
+
+        Assert.Equal(["trace-ok"], result.Entries.Select(e => e.TraceId));
+        Assert.Equal(2, result.SkippedEntries);
+    }
+
+    [Fact]
     public async Task Read_SkipsAndCountsEntriesWithNoTraceOrNoReadableTime()
     {
         using var server = WireMockServer.Start();

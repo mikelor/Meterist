@@ -54,9 +54,12 @@ public sealed class TraceReadResult
 public interface IGeminiTraceRepository
 {
     /// <summary>
-    /// Every trace in [<paramref name="since"/>, <paramref name="until"/>) (UTC, at most 30 days apart) that has a
-    /// <c>generate_content</c> span and belongs to the credential's app (or names no app), following the page token to the end.
-    /// Returns the complete window or throws.
+    /// Every trace in the window from <paramref name="since"/> to <paramref name="until"/> (UTC, at most 30 days apart) that has a
+    /// <c>generate_content</c> span and belongs to the credential's app (or names no app), following the page token to the end,
+    /// once per trace ID. Cloud Trace treats both ends as inclusive and matches traces that overlap the window, so a trace at an
+    /// edge can appear in two consecutive windows: storing it twice is harmless because turns are upserted by trace ID. A trace
+    /// that names no app is returned here; the join with the audit log (which is app-filtered) is what keeps only this app's
+    /// turns. Returns the complete window or throws.
     /// </summary>
     Task<TraceReadResult> ListTurnTracesAsync(
         GeminiCredential credential, DateTime since, DateTime until, CancellationToken cancellationToken = default);
