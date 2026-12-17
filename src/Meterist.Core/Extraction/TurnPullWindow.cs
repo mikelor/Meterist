@@ -12,6 +12,14 @@ public static partial class TurnPullWindow
     /// <summary>The vendor keeps traces and default-bucket logs for 30 days, so a pull can look back no further and span no more.</summary>
     public static readonly TimeSpan Retention = TimeSpan.FromDays(30);
 
+    /// <summary>
+    /// How far past the retention a window's start may be when it is checked. A relative start such as <c>30d</c> is measured from one
+    /// reading of the clock and checked again against a later one (the pull validates its window itself), so a start of exactly the
+    /// retention is a few milliseconds too old by then; without this a start of exactly 30 days could never be pulled. The vendor's
+    /// own cut-off is not exact to the second either, and a read that reaches this far back simply returns what still exists.
+    /// </summary>
+    public static readonly TimeSpan ClockGrace = TimeSpan.FromMinutes(1);
+
     /// <summary>The window a pull covers when no start is given.</summary>
     public static readonly TimeSpan DefaultLookback = TimeSpan.FromHours(24);
 
@@ -71,10 +79,11 @@ public static partial class TurnPullWindow
                 $"The window is longer than {Retention.TotalDays:0} days, which is how long the vendor keeps its logs. Pull it in pieces.");
         }
 
-        if (nowUtc - since > Retention)
+        if (nowUtc - since > Retention + ClockGrace)
         {
             throw new InvalidOperationException(
-                $"The window starts more than {Retention.TotalDays:0} days ago, which is older than the vendor keeps its logs, so it cannot be read.");
+                $"The window starts more than {Retention.TotalDays:0} days ago, which is older than the vendor keeps its logs, so it cannot be read. "
+                + $"Start a little inside the limit, for example {Retention.TotalDays - 1:0}d.");
         }
     }
 
