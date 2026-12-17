@@ -339,6 +339,32 @@ vendor, snapshot date, member id, email, name, role, seat type, added date).
 - **Not yet joined to anything.** Seat counts, idle seats and spend-cap views (issues #22, #26, #29) are the
   consumers; this issue only captures the list.
 
+### 5.4 Assistant turns: the model-selection evaluation — PLANNED (2026-12-16, epic #120)
+
+Nothing here is built yet. It is evaluation tooling for test tenants, separate from billing, and it is deliberately
+kept out of `SpendExtractionService` so the daily scheduled extraction is untouched.
+
+- **Sources, read-only.** For Gemini Enterprise: the Cloud Logging `gemini_enterprise_user_activity` audit log (one
+  entry per assistant turn) and Cloud Trace `generate_content` spans (tokens per model call), joined by trace ID, using
+  the tenant's existing service account. No sink or other change in the client's project. Field paths and open
+  questions: `docs/vendor-integration-reference.md`, "User-activity log and Cloud Trace".
+- **Two tables.** `AssistantTurns` is one row per turn: UTC time, user, selection mode (Auto, Explicit, Unknown), the
+  model the audit log recorded, call and token totals, duration, a run label, the trace and log-entry IDs and, only when
+  capture is on, the prompt text. `AssistantTurnSteps` holds the ordered model calls, tools and connectors of a turn
+  (the model name is stored as seen, with no tiers and no prices). Rows are keyed by trace ID and **upserted without ever
+  degrading** a stored row (fewer steps, a placeholder in place of a prompt, or losing the trace never overwrite what is
+  there), so they outlive the 30-day source retention.
+- **A new seam.** `IVendorTurnSource` returns turns for a UTC range, and a `TurnPullService` stores them. It is
+  separate from `IVendorUserActivitySource`, which returns per-day activity counts and has a "covered days"
+  replace-the-day contract that does not suit a 30-day-retention, per-turn source.
+- **Commands.** A `turns` group: `pull`, `label`, `list`, `export` and `purge`, plus an evaluator HTML report. A text-free
+  "Model usage" section in the standard report is opt-in because that report is client-facing.
+- **Privacy rules.** Prompt text is stored only when the per-tenant `PromptCapture` credential setting is on (off by
+  default, test tenants only). It never reaches console output, logs, exception messages, extraction notes, raw-extraction
+  blobs, the client spend report, committed fixtures or docs. Responses are never stored, and the `gen_ai` log, which
+  holds full prompts and tool content, is not read. The SQLite file holds prompt text in plain form (DPAPI protects only
+  the credential), so `turns purge` and careful handling of the file and exports matter.
+
 ## 6. Credentials — DECIDED (2026-07-21)
 
 **Reading and writing differ when a file cannot be decrypted (2026-11-20).** An undecryptable or damaged tenant file
