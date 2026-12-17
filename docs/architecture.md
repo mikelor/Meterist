@@ -360,7 +360,7 @@ kept out of `SpendExtractionService` so the daily scheduled extraction is untouc
   audit log and Cloud Trace, and joins them. It is
   separate from `IVendorUserActivitySource`, which returns per-day activity counts and has a "covered days"
   replace-the-day contract that does not suit a 30-day-retention, per-turn source.
-- **Commands.** A `turns` group: `pull` and `label` (built, issue #127), `list` and `export` (built, issue #128), `purge` (built, issue #130) and `report` (built, issue #129), the separate evaluator HTML report. The standard client report only gets a text-free "Model usage" section when asked for with `report generate --include-model-usage`. The text-free "Model usage" section in the standard report is opt-in because that report is client-facing (built, issue #129).
+- **Commands.** A `turns` group: `pull` and `label` (built, issue #127), `list` and `export` (built, issue #128), `purge` (built, issue #130) and `report` (built, issue #129), the separate evaluator HTML report. The standard client report only gets a text-free "Model usage" section when asked for with `report generate --include-model-usage`, because that report is client-facing.
 - **Privacy rules.** Prompt text is stored only when the per-tenant `PromptCapture` credential setting is on (off by
   default, test tenants only). It never reaches console output, logs, exception messages, extraction notes, raw-extraction
   blobs, the client spend report, committed fixtures or docs. Responses are never stored, and the `gen_ai` log, which

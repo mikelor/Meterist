@@ -165,7 +165,10 @@ public class ModelUsageReportTests
     [Fact]
     public void TheManifest_IsIdentical_WithOrWithoutModelUsage()
     {
-        var without = Report();
+        var without = new ReportData
+        {
+            Period = Period, WeekAnchor = Anchor, Aggregation = AggregationPeriod.Month, Tenants = Report().Tenants, GeneratedAt = new DateTime(2026, 12, 15, 12, 0, 0),
+        };
         var with = without.WithModelUsage([ModelUsageSummarizer.Summarize("t1", Sample())]);
 
         Assert.Equal(
@@ -175,5 +178,8 @@ public class ModelUsageReportTests
         Assert.Single(with.ModelUsage!);
         Assert.Equal(without.Period, with.Period);
         Assert.Equal(without.GeneratedAt, with.GeneratedAt);
+        Assert.Equal(AggregationPeriod.Month, with.Aggregation);   // a non-default value survives the copy
+        Assert.Same(without.Tenants, with.Tenants);
+        Assert.Equal(without.WeekAnchor, with.WeekAnchor);
     }
 }

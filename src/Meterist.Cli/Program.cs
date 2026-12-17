@@ -2152,6 +2152,11 @@ static Command BuildReportCommand(IHost host)
                 }
             }
 
+            if (summaries.Count == 0)
+            {
+                AnsiConsole.MarkupLine("[grey]--include-model-usage: no assistant turns are stored for these tenants in this period, so the section is empty and left out.[/]");
+            }
+
             data = data.WithModelUsage(summaries);
         }
 

@@ -30,8 +30,8 @@ public sealed class ModelUsageSummary
     public required IReadOnlyList<ModelUsageByRanModel> ByRanModel { get; init; }
 
     /// <summary>
-    /// Traced turns whose logged model is not one of the models that ran. On an Auto turn the log and the spans have been seen to
-    /// disagree, so this says how often.
+    /// Traced turns whose logged model is not one of the models that ran. On an Auto turn the log and the spans disagreed once in the
+    /// owner's spike, so this says how often.
     /// </summary>
     public required int LoggedModelNotAmongRan { get; init; }
 

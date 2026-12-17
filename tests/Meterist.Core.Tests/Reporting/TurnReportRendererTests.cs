@@ -194,4 +194,29 @@ public class TurnReportRendererTests
 
         Assert.Contains("Run label: run-1", TurnReportRenderer.Render(data));
     }
+
+    [Theory]
+    [InlineData("https://console.cloud.google.com@evil.example/x")]        // user-info trick
+    [InlineData("https://console.cloud.google.com.evil.example/x")]        // look-alike host
+    [InlineData("http://console.cloud.google.com/x")]                      // not https
+    [InlineData("https://console.cloud.google.com/x y")]                   // whitespace
+    [InlineData("https://console.cloud.google.com/x\ny")]                  // newline
+    [InlineData("//console.cloud.google.com/x")]
+    [InlineData("HTTPS://console.cloud.google.com/x")]
+    public void Render_ALookAlikeOrMalformedLink_IsNeverRendered(string url)
+    {
+        var html = TurnReportRenderer.Render(Data([Turn()], trace: _ => url, log: _ => url));
+
+        Assert.DoesNotContain("<a href", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Render_ACallWithNoTokenCounts_ShowsTheModelWithoutAFigure()
+    {
+        var call = new AssistantTurnStep { Ordinal = 0, Kind = TurnStepKind.GenerateContent, Name = "model-a" };
+        var html = TurnReportRenderer.Render(Data([Turn(steps: [call])]));
+
+        Assert.Contains("model-a", html);
+        Assert.DoesNotContain("model-a <span class=\"muted-dash\">(", html);
+    }
 }

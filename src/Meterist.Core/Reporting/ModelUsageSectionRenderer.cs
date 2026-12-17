@@ -21,7 +21,7 @@ internal static class ModelUsageSectionRenderer
               <section>
                 <div class="eyebrow">Evaluation</div>
                 <h2>Model usage</h2>
-                <p class="audit-intro">Which models answered the assistant turns captured for each tenant in this period, and whether the engine's Auto picker or the person chose them. <b>Counts only:</b> no prompts and no people are shown, and there is no price, because Gemini Enterprise is billed per seat and this is evaluation data, not spend. It sits outside every spend figure and projection above.</p>
+                <p class="audit-intro">Which models answered the assistant turns captured for each tenant in this period, and whether the engine's Auto picker or the person chose them. <b>Counts only:</b> no prompts and no people are shown, and there is no price, because the only Gemini Enterprise charge seen for current tenants is the seat subscription and this is evaluation data, not spend. It sits outside every spend figure and projection above.</p>
 
             """);
 

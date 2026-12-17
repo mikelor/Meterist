@@ -244,7 +244,7 @@ internal static class TurnsCommand
         // ---- turns export
         var outOption = new Option<string?>("--out")
         {
-            Description = "CSV file to write. Default: artifacts/turns-<tenant>-<date and time>.csv (artifacts/ is not committed to git).",
+            Description = "CSV file to write. Default: artifacts/evaluation/turns-<tenant>-<date and time>.csv (artifacts/ is not committed to git; evaluation files get their own folder so they are not sent with client reports).",
         };
         var noPromptsOption = new Option<bool>("--no-prompts")
         {
@@ -289,7 +289,7 @@ internal static class TurnsCommand
                 var path = parseResult.GetValue(outOption);
                 if (string.IsNullOrWhiteSpace(path))
                 {
-                    path = Path.Combine("artifacts", $"turns-{SafeFileName(tenantId)}-{DateTime.UtcNow:yyyyMMdd-HHmm}.csv");
+                    path = Path.Combine("artifacts", "evaluation", $"turns-{SafeFileName(tenantId)}-{DateTime.UtcNow:yyyyMMdd-HHmm}.csv");
                 }
 
                 var force = parseResult.GetValue(forceOption);
@@ -340,7 +340,7 @@ internal static class TurnsCommand
         // ---- turns report
         var reportOutOption = new Option<string?>("--out")
         {
-            Description = "HTML file to write. Default: artifacts/turns-<tenant>-<date and time>.html (artifacts/ is not committed to git, when you run from the repository root).",
+            Description = "HTML file to write. Default: artifacts/evaluation/turns-<tenant>-<date and time>.html (artifacts/ is not committed to git, when you run from the repository root; evaluation files get their own folder so they are not sent with client reports).",
         };
         var reportCommand = new Command(
             "report",
@@ -376,7 +376,7 @@ internal static class TurnsCommand
                 var path = parseResult.GetValue(reportOutOption);
                 if (string.IsNullOrWhiteSpace(path))
                 {
-                    path = Path.Combine("artifacts", $"turns-{SafeFileName(tenantId)}-{DateTime.UtcNow:yyyyMMdd-HHmm}.html");
+                    path = Path.Combine("artifacts", "evaluation", $"turns-{SafeFileName(tenantId)}-{DateTime.UtcNow:yyyyMMdd-HHmm}.html");
                 }
 
                 var force = parseResult.GetValue(forceOption);
