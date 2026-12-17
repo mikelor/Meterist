@@ -360,7 +360,7 @@ kept out of `SpendExtractionService` so the daily scheduled extraction is untouc
   audit log and Cloud Trace, and joins them. It is
   separate from `IVendorUserActivitySource`, which returns per-day activity counts and has a "covered days"
   replace-the-day contract that does not suit a 30-day-retention, per-turn source.
-- **Commands.** A `turns` group: `pull` and `label` (built, issue #127), `list` and `export` (built, issue #128), then `purge`, plus an evaluator HTML report. A text-free
+- **Commands.** A `turns` group: `pull` and `label` (built, issue #127), `list` and `export` (built, issue #128), `purge` (built, issue #130), plus an evaluator HTML report. A text-free
   "Model usage" section in the standard report is opt-in because that report is client-facing.
 - **Privacy rules.** Prompt text is stored only when the per-tenant `PromptCapture` credential setting is on (off by
   default, test tenants only). It never reaches console output, logs, exception messages, extraction notes, raw-extraction

@@ -57,6 +57,17 @@ public interface ITurnRepository
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// How many turns <see cref="PurgeAsync"/> would affect with the same arguments, so a caller can say so before asking for
+    /// confirmation. With <paramref name="textOnly"/> only turns that hold prompt text are counted.
+    /// </summary>
+    Task<int> CountForPurgeAsync(
+        string tenantId,
+        Guid vendorId,
+        DateTime? before,
+        bool textOnly,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Deletes the tenant's turns (and their steps), or with <paramref name="textOnly"/> only clears their stored prompt text,
     /// optionally only those logged before <paramref name="before"/> (UTC). Returns how many turns were affected. Clearing the text
     /// is not permanent: a later pull of a turn the vendor can still return puts its prompt back.

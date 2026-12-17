@@ -132,6 +132,24 @@ public sealed class EfTurnRepository : ITurnRepository
             .ConfigureAwait(false);
     }
 
+    public async Task<int> CountForPurgeAsync(
+        string tenantId, Guid vendorId, DateTime? before, bool textOnly, CancellationToken cancellationToken = default)
+    {
+        var turns = _context.AssistantTurns.AsNoTracking().Where(t => t.TenantId == tenantId && t.VendorId == vendorId);
+
+        if (before is { } cutoff)
+        {
+            turns = turns.Where(t => t.OccurredAt < cutoff);
+        }
+
+        if (textOnly)
+        {
+            turns = turns.Where(t => t.PromptText != null);
+        }
+
+        return await turns.CountAsync(cancellationToken).ConfigureAwait(false);
+    }
+
     public async Task<int> PurgeAsync(
         string tenantId, Guid vendorId, DateTime? before, bool textOnly, CancellationToken cancellationToken = default)
     {
