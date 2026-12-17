@@ -2051,6 +2051,11 @@ static Command BuildReportCommand(IHost host)
         Description = "What the spend table is grouped by: week (default), month, quarter or year. Projections and the manifest stay weekly",
         DefaultValueFactory = _ => "week",
     };
+    var includeModelUsageOption = new Option<bool>("--include-model-usage")
+    {
+        Description = "Add a Model usage section: counts of which models answered each tenant's captured assistant turns (no prompts, no people, no prices). "
+            + "Off by default, because the report is client-facing and evaluation traffic may not belong in it. Never changes the manifest.",
+    };
     var failOnDecreaseOption = new Option<bool>("--fail-on-decrease")
     {
         Description = "Exit non-zero when any weekly figure fell since the previous report (the report is still written)",
@@ -2064,6 +2069,7 @@ static Command BuildReportCommand(IHost host)
     generateCommand.Options.Add(compareToOption);
     generateCommand.Options.Add(toleranceOption);
     generateCommand.Options.Add(periodOption);
+    generateCommand.Options.Add(includeModelUsageOption);
     generateCommand.Options.Add(failOnDecreaseOption);
 
     generateCommand.SetAction(async (parseResult, cancellationToken) =>
@@ -2127,6 +2133,31 @@ static Command BuildReportCommand(IHost host)
             diff = baseline.Manifest is not null
                 ? ReportDiffer.Compare(baseline.Manifest, manifest, tolerance)
                 : ReportDiff.NotCompared($"the previous manifest ({Path.GetFileName(baselinePath)}) cannot be used: {baseline.Problem}", tolerance);
+        }
+
+        // Opt-in, counts only (no prompt, no user), read after the manifest above is built so it cannot reach a diff.
+        if (parseResult.GetValue(includeModelUsageOption))
+        {
+            var turnRepository = scope.ServiceProvider.GetRequiredService<ITurnRepository>();
+            var windowStart = DateTime.SpecifyKind(from.ToDateTime(TimeOnly.MinValue), DateTimeKind.Utc);
+            var windowEnd = DateTime.SpecifyKind(to.AddDays(1).ToDateTime(TimeOnly.MinValue), DateTimeKind.Utc);
+            var summaries = new List<ModelUsageSummary>();
+            foreach (var tenantId in tenantIds)
+            {
+                var turns = await turnRepository.QueryAsync(
+                    new TurnQuery(tenantId, VendorCatalog.GeminiEnterprise.Id, windowStart, windowEnd), cancellationToken);
+                if (turns.Count > 0)
+                {
+                    summaries.Add(ModelUsageSummarizer.Summarize(tenantId, turns));
+                }
+            }
+
+            if (summaries.Count == 0)
+            {
+                AnsiConsole.MarkupLine("[grey]--include-model-usage: no assistant turns are stored for these tenants in this period, so the section is empty and left out.[/]");
+            }
+
+            data = data.WithModelUsage(summaries);
         }
 
         var htmlContent = ClientBenchmarkReportRenderer.Render(data, diff);

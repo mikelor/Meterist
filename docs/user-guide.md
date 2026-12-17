@@ -167,7 +167,7 @@ actually ran, calls, tokens, seconds, run label); it **never shows a prompt**. `
 
 ```powershell
 dotnet run --project src/Meterist.Cli -- turns list --tenant <your-tenant-id> --since 24h --run-label "benchmark-session-1" --limit 50
-dotnet run --project src/Meterist.Cli -- turns export --tenant <your-tenant-id> --since 2026-12-01 --until 2026-12-02 --out artifacts/benchmark-session-1.csv
+dotnet run --project src/Meterist.Cli -- turns export --tenant <your-tenant-id> --since 2026-12-01 --until 2026-12-02 --out artifacts/evaluation/benchmark-session-1.csv
 ```
 
 Both take `--since`/`--until` (UTC, the same forms as `turns pull`, any age because the turns are already stored; default the 24 hours
@@ -175,12 +175,34 @@ before `--until`), `--user` and `--run-label` to narrow the turns. The export ha
 and logged model, answer state, run label, whether it was traced, calls, tokens, duration, the **model chain** (`model-a > model-b`, the
 models that ran in order), every step, the session id, the prompt length, the **prompt text where it was stored**, and links to the raw
 trace and log entry in Google's console. A turn with no trace has blank calls and tokens (unknown, not zero). It writes to
-`artifacts/turns-<tenant>-<date and time>.csv` by default, which is relative to the folder you run the command from (git ignores `artifacts/` only when that is the repository root, so give `--out` a path
+`artifacts/evaluation/turns-<tenant>-<date and time>.csv` by default (its own folder under the git-ignored `artifacts/`, so it is not sent with the client reports beside it), which is relative to the folder you run the command from (git ignores `artifacts/` only when that is the repository root, so give `--out` a path
 you know is safe otherwise); the full path is printed. It never leaves a half-written file, and will not overwrite an existing file without `--force`; `--no-prompts` leaves the prompt
 column empty, and `--no-links` leaves the links out. **The file holds user identities and prompts: keep it out of anything you commit or
 share.** Cells a spreadsheet could read as a formula (starting `=`, `+`, `-`, `@`, a tab or a carriage return) are prefixed with an
 apostrophe so a prompt cannot run as one: the apostrophe stays visible in Excel and means a prompt that really begins with one of those
 characters (a bullet `- like this`) shows with a leading `'`, so strip it when matching prompts against a benchmark set. The console links are built when the file is written from the project in the tenant's credential; their URL forms are unverified.
+
+**The evaluator report.** `turns report` writes an HTML report for the evaluation team, separate from the client spend report:
+
+```powershell
+dotnet run --project src/Meterist.Cli -- turns report --tenant <your-tenant-id> --run-label "benchmark-session-1" --out artifacts/evaluation/benchmark-session-1.html
+```
+
+For each turn it shows the UTC time, the user, the mode (Auto or Explicit), the model the log recorded (and the one asked for, on an
+Explicit turn), the **models that ran in order with each call's input and output tokens**, the other steps (tools, connectors, searches),
+the duration, the answer state, the run label, the **prompt text where it was stored**, and links to the raw trace and log entry in Google's
+console; above the table is a summary of how the model was chosen, which model the log recorded, which models actually ran (turns, calls
+and tokens), how often a turn called several models, how often the logged model was not one that ran, and the run labels. It takes the
+same `--since`, `--until`, `--user`, `--run-label`, `--out`, `--force`, `--no-prompts` and `--no-links` options as `turns export` and is
+written the same safe way. The report opens with a banner saying it holds user identities and prompts; keep it out of anything you commit or
+share. Everything in it, a prompt included, is HTML-encoded, and a link is only shown for a Google Cloud console address. It shows no price:
+The only Gemini Enterprise charge seen for current tenants is the seat subscription, and this is evaluation data.
+
+**A Model usage section in the client report (opt-in).** `report generate --include-model-usage` adds a text-free "Model usage" section to
+the standard client report: counts of which models answered each tenant's captured turns in the report period, by selection mode, the
+model the log recorded, and the models that actually ran with their calls and tokens. It never shows a prompt, a person or a price, sits
+outside every spend figure and projection, and does not change the report manifest, so report-to-report comparisons are unaffected. It is
+off by default because the client report goes to the client and evaluation traffic may not belong in it.
 
 **Removing stored turns.** The database holds prompt text in plain form (DPAPI protects only the stored credential), so `turns purge` is how
 you remove it:

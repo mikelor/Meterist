@@ -18,4 +18,21 @@ public sealed class ReportData
     public required IReadOnlyList<TenantReportData> Tenants { get; init; }
 
     public required DateTime GeneratedAt { get; init; }
+
+    /// <summary>
+    /// The opt-in model-usage summaries (counts of which models answered assistant turns), one per tenant that has turns, or null when the
+    /// report was not asked for them. Not part of the manifest, so it never affects a report diff.
+    /// </summary>
+    public IReadOnlyList<ModelUsageSummary>? ModelUsage { get; init; }
+
+    /// <summary>The same report with the model-usage summaries added.</summary>
+    public ReportData WithModelUsage(IReadOnlyList<ModelUsageSummary> modelUsage) => new()
+    {
+        Period = Period,
+        WeekAnchor = WeekAnchor,
+        Aggregation = Aggregation,
+        Tenants = Tenants,
+        GeneratedAt = GeneratedAt,
+        ModelUsage = modelUsage,
+    };
 }

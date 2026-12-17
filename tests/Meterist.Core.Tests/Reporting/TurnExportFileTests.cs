@@ -110,4 +110,27 @@ public sealed class TurnExportFileTests : IDisposable
         Assert.Equal(0, count);
         Assert.Single(File.ReadAllText(File1).Split("\r\n", StringSplitOptions.RemoveEmptyEntries));
     }
+
+    [Fact]
+    public void WriteText_WritesAtomicallyWithoutABom_AndRemovesItsTempFileOnFailure()
+    {
+        var path = Path.Combine(_folder, "report.html");
+
+        var full = TurnExportFile.WriteText(path, overwrite: false, byteOrderMark: false, w => w.Write("<html>ok</html>"));
+
+        Assert.Equal(Path.GetFullPath(path), full);
+        var bytes = File.ReadAllBytes(full);
+        Assert.NotEqual(0xEF, bytes[0]);   // no byte-order mark for HTML
+        Assert.Equal("<html>ok</html>", File.ReadAllText(full));
+
+        File.WriteAllText(path, "OLD");
+        Assert.Throws<InvalidOperationException>(() => TurnExportFile.WriteText(path, overwrite: true, byteOrderMark: false, w =>
+        {
+            w.Write("partial");
+            throw new InvalidOperationException("boom");
+        }));
+        Assert.Equal("OLD", File.ReadAllText(path));
+        Assert.Empty(Directory.GetFiles(_folder, "*.tmp"));
+        Assert.Throws<InvalidOperationException>(() => TurnExportFile.WriteText(path, overwrite: false, byteOrderMark: false, w => w.Write("x")));
+    }
 }
