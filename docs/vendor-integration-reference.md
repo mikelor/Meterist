@@ -1029,6 +1029,11 @@ Meterist will parse the part after `/subject/`, lowercase it, and fall back to t
 in this log has that form, and whether the parsed subject equals the roster's `userPrincipal` email, is **unverified**
 (issue #131).
 
+**Credential settings (issue #122).** Turn capture reads `DiscoveryEngineProjectId` and `DiscoveryEngineLocation` (shared with the
+licence roster) plus two optional fields in the stored credential: `AppId` (the engine id; absent means no turn capture) and
+`PromptCapture` (default `false`; test tenants only; see the user guide). The licence roster already checks its ids with `GeminiIdentifiers.RequireSafe`, and the turn clients (#123, #124) will do the
+same before an id reaches a URL or a log filter.
+
 **Open questions (all unverified).**
 1. The IAM roles above, on a least-privilege service account.
 2. The `userIamPrincipal` format under the tenant's workforce pool.

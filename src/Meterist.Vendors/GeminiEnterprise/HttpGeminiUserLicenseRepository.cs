@@ -3,7 +3,6 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using System.Text.RegularExpressions;
 using Meterist.Core.Http;
 using Meterist.Core.Vendors;
 using Microsoft.Extensions.Logging;
@@ -24,7 +23,7 @@ namespace Meterist.Vendors.GeminiEnterprise;
 /// column for it yet).
 /// </para>
 /// </summary>
-public sealed partial class HttpGeminiUserLicenseRepository : IGeminiUserLicenseRepository
+public sealed class HttpGeminiUserLicenseRepository : IGeminiUserLicenseRepository
 {
     private const int PageSize = 1000;
 
@@ -48,9 +47,9 @@ public sealed partial class HttpGeminiUserLicenseRepository : IGeminiUserLicense
     public async Task<IReadOnlyList<VendorMember>> ListUserLicensesAsync(
         GeminiCredential credential, CancellationToken cancellationToken = default)
     {
-        var project = RequireSafe(credential.DiscoveryEngineProjectId, nameof(GeminiCredential.DiscoveryEngineProjectId));
-        var location = RequireSafe(credential.DiscoveryEngineLocation, nameof(GeminiCredential.DiscoveryEngineLocation));
-        var userStore = RequireSafe(credential.UserStoreId, nameof(GeminiCredential.UserStoreId));
+        var project = GeminiIdentifiers.RequireSafe(credential.DiscoveryEngineProjectId, nameof(GeminiCredential.DiscoveryEngineProjectId));
+        var location = GeminiIdentifiers.RequireSafe(credential.DiscoveryEngineLocation, nameof(GeminiCredential.DiscoveryEngineLocation));
+        var userStore = GeminiIdentifiers.RequireSafe(credential.UserStoreId, nameof(GeminiCredential.UserStoreId));
 
         var path = $"v1/projects/{project}/locations/{location}/userStores/{userStore}/userLicenses?pageSize={PageSize}";
         var baseAddress = _client.BaseAddress ?? new Uri(HostFor(location));
@@ -172,21 +171,6 @@ public sealed partial class HttpGeminiUserLicenseRepository : IGeminiUserLicense
 
         response.EnsureSuccessStatusCode();
     }
-
-    // These go into a URL path, so only the characters Google allows in such ids.
-    private static string RequireSafe(string? value, string setting)
-    {
-        if (string.IsNullOrWhiteSpace(value) || !SafeId().IsMatch(value))
-        {
-            throw new InvalidOperationException(
-                $"The Gemini credential setting {setting} is missing or has a character not allowed in a Google Cloud id.");
-        }
-
-        return value;
-    }
-
-    [GeneratedRegex("^[A-Za-z0-9][A-Za-z0-9_.:-]*$")]
-    private static partial Regex SafeId();
 
     private sealed class ListResponseDto
     {
