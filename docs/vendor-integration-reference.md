@@ -1055,6 +1055,16 @@ which is used only to drop traces of another app in the project (a trace that na
 not need it. Quota and retry behaviour are the standard resilience handler's and unverified, as for the audit-log client. It has not run
 against a live project.
 
+**The join (issue #125).** `GeminiTurnJoiner.Join` is a pure function from audit entries and traces to the turns to store. It is an
+inner join on the audit log: an entry with no trace is stored as an **untraced** turn (calls, tokens and steps unknown, not zero), and
+a trace with no audit entry is counted and never stored, which is what keeps another app's turns out when a trace names no app. Trace
+IDs match without regard to case; a repeated entry keeps the more complete one. The turn's facts come from the entry and its steps,
+call count (the model-call steps only), token totals (a missing token count adds nothing, and the step still shows it missing), start
+and duration come from the trace; the audit model and the step models are both kept. The user principal becomes a lowercased user id:
+an email is its own id, a workforce principal is the part after `/subject/`, a `user:` prefix is dropped, and a blank principal is the
+user `unknown` (counted). The result carries counts only, never a prompt or a user, so a summary can be printed. It has not seen a
+live entry.
+
 **Credential settings (issue #122).** Turn capture reads `DiscoveryEngineProjectId` and `DiscoveryEngineLocation` (shared with the
 licence roster) plus two optional fields in the stored credential: `AppId` (the engine id; absent means no turn capture) and
 `PromptCapture` (default `false`; test tenants only; see the user guide). The licence roster already checks its ids with `GeminiIdentifiers.RequireSafe`, and the turn clients (#123, #124) will do the

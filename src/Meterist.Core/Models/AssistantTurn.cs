@@ -85,7 +85,7 @@ public sealed class AssistantTurn
     /// <summary>The prompt, only when capture is on. Never log or print it.</summary>
     public string? PromptText { get; init; }
 
-    /// <summary>The prompt's length in characters, known even when the text is not stored.</summary>
+    /// <summary>The prompt's length in characters; 0 when the prompt was not read (capture is off) or the log held no text.</summary>
     public int PromptCharCount { get; init; }
 
     /// <summary>Model calls in the turn.</summary>
