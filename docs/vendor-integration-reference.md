@@ -1080,6 +1080,13 @@ vendor ignores it then. `TurnCaptureWarnings` turns the state into plain warning
 content logging off) that name no user, prompt or id; a pull that cannot read the settings continues with a warning. The role needed
 (a Discovery Engine viewer role) is unconfirmed. It has not run against a live project.
 
+**Console links (issue #128).** `GeminiConsoleLinks` builds, at the moment a file is written and never stored, a link from a turn to its raw
+records: `https://console.cloud.google.com/traces/explorer;traceId=<trace>?project=<project>` for Cloud Trace, and
+`https://console.cloud.google.com/logs/query;query=insertId%3D%22<id>%22;timeRange=<start>%2F<end>?project=<project>` for Logs Explorer (an
+hour either side of the entry). The project comes from the tenant's credential, since a turn does not carry it. **Both URL forms are
+unverified**: they follow the forms the console is known to use and have not been opened against a real console. An input that is not a
+plain id gives no link, never a malformed one. A BigQuery link needs a log sink or linked dataset and is the optional issue #132.
+
 **Credential settings (issue #122).** Turn capture reads `DiscoveryEngineProjectId` and `DiscoveryEngineLocation` (shared with the
 licence roster) plus two optional fields in the stored credential: `AppId` (the engine id; absent means no turn capture) and
 `PromptCapture` (default `false`; test tenants only; see the user guide). The licence roster already checks its ids with `GeminiIdentifiers.RequireSafe`, and the turn clients (#123, #124) will do the

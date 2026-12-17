@@ -100,6 +100,23 @@ public static partial class TurnPullWindow
     }
 
     /// <summary>
+    /// The window for reading already-stored turns (list, export): <paramref name="until"/> defaults to now and <paramref name="since"/> to
+    /// 24 hours before it. Any age is allowed, because the turns are in Meterist's own database and not the vendor's logs.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">An end is unreadable, or the window is empty or backwards.</exception>
+    public static (DateTime Since, DateTime Until) ResolveForQuery(string? since, string? until, DateTime nowUtc)
+    {
+        var end = string.IsNullOrWhiteSpace(until) ? nowUtc : Parse(until, nowUtc, "--until");
+        var start = string.IsNullOrWhiteSpace(since) ? end - DefaultLookback : Parse(since, nowUtc, "--since");
+        if (end <= start)
+        {
+            throw new InvalidOperationException("The end of the window must be after its start.");
+        }
+
+        return (start, end);
+    }
+
+    /// <summary>
     /// The window for labelling already-stored turns: both ends are required and may be any time, because the turns are in
     /// Meterist's own database, not the vendor's logs.
     /// </summary>
