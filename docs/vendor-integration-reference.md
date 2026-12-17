@@ -988,16 +988,16 @@ assistant turn is one entry whose `jsonPayload.logMetadata.methodName` is `Strea
 | Needed | Where it is read |
 |---|---|
 | App | `jsonPayload.request.name`, `.../engines/<ID>/assistants/default_assistant` |
-| User | the entry's `userIamPrincipal` (`request.userInfo.userId` and `userPseudoId` were missing) |
+| User | `jsonPayload.userIamPrincipal`, the person's email (`request.userInfo.userId` and `userPseudoId` were missing) |
 | Selection mode | `jsonPayload.response.modelInfo.modelSelectionMode`: `MODEL_SELECTION_MODE_AUTO` or `MODEL_SELECTION_MODE_EXPLICIT` |
 | Model that ran | `jsonPayload.response.modelInfo.model`; `requestedModel` appears only on Explicit turns |
-| Trace | `trace`, observed as a bare trace ID; Cloud Logging normally returns `projects/<project>/traces/<id>`, so the join must accept both forms |
-| Span join key | `assistToken` (equals the span label `gemini_enterprise.assist_token`) |
+| Trace | the entry's top-level `trace` (with `insertId` and `timestamp`), observed as a bare trace ID; Cloud Logging normally returns `projects/<project>/traces/<id>`, so the join must accept both forms |
+| Span join key | `assistToken` (equals the span label `gemini_enterprise.assist_token`); Meterist joins on the trace ID and does not read it |
 | Prompt | `jsonPayload.request.query.parts[].text` (also `query.text`), present only with content logging on |
-| Answer state | `answer.state`, listed in Google's field list for `StreamAssist` and **not yet seen in the spike** |
+| Answer state | `jsonPayload.response.answer.state` (read by the spike's verify script) |
 | Response text | `serviceTextReply`; **Meterist does not read or store it** |
 
-The spike notes record the field names above but not which are top-level `LogEntry` fields (`trace`, `userIamPrincipal` and `assistToken` may be) and which are under `jsonPayload`; the key-paths check in issue #131 settles that. With content logging off the prompt reads as the placeholder `<elided>`. That the user, model and trace fields
+The spike's verify script confirms the locations: `timestamp`, `insertId` and `trace` are top-level `LogEntry` fields and the rest are under `jsonPayload`. With content logging off the prompt reads as the placeholder `<elided>`. That the user, model and trace fields
 survive in that state is **unverified**; every spike finding was made with content logging on.
 
 **Token usage.** Cloud Logging and Cloud Monitoring do not carry it: Monitoring has no token metric, its `model_id` is
@@ -1028,6 +1028,18 @@ reading the Engine settings are assumed, not confirmed. If the log sits in a log
 Meterist will parse the part after `/subject/`, lowercase it, and fall back to the whole value. Whether `userIamPrincipal`
 in this log has that form, and whether the parsed subject equals the roster's `userPrincipal` email, is **unverified**
 (issue #131).
+
+**The read client (issue #123).** `HttpGeminiAuditLogRepository` POSTs `https://logging.googleapis.com/v2/entries:list` with
+`resourceNames` of the project, `orderBy` `timestamp asc`, `pageSize` 100 (small, because each entry can carry the prompt and the response) and a filter of the log name, `methodName="StreamAssist"`,
+`jsonPayload.request.name:"/engines/<app>/"` and the window, over at most 30 days, following `nextPageToken` and refusing a
+repeated or blank token, an unreadable body or any error status rather than return a partial window. It copies out an allowlist
+(time, entry ID, trace, app, user principal, selection mode, model, requested model, answer state, session ID read from
+`response.answer.name`'s `/sessions/<id>` segment, which is unverified) and the prompt only when `PromptCapture` is on; it never
+reads `serviceTextReply`. An entry without a usable trace ID or time is counted and skipped; with capture on, the placeholder
+`<elided>` (exactly) sets a flag, and an entry with no text at all is a null prompt, not flagged. Retries and timeouts come from the
+standard resilience handler in ServiceDefaults; whether its retry honours a 429's `Retry-After` is **unverified**, and so is whether
+Cloud Logging's `fields` partial-response parameter could keep `serviceTextReply` off the wire (to look at in issue #131). It has
+not run against a live project.
 
 **Credential settings (issue #122).** Turn capture reads `DiscoveryEngineProjectId` and `DiscoveryEngineLocation` (shared with the
 licence roster) plus two optional fields in the stored credential: `AppId` (the engine id; absent means no turn capture) and
