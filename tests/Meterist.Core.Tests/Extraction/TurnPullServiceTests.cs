@@ -195,6 +195,19 @@ public class TurnPullServiceTests
     }
 
     [Fact]
+    public async Task Pull_ARelativeStartOf30d_ResolvedBeforeThePull_IsNotRefusedBecauseTheClockMovedOn()
+    {
+        var clock = new SteppingClock(T0.AddDays(1), TimeSpan.FromMilliseconds(3));
+        var source = new FakeSource { Turns = [Turn("a")] };
+        var service = new TurnPullService([source], new FakeRepository(), new ListLogger(), clock);
+
+        var (since, until) = service.ResolveWindow("30d", null);
+        var outcome = await service.PullAsync("t1", Vendor, since, until, null, dryRun: true, TestContext.Current.CancellationToken);
+
+        Assert.Equal(1, outcome.TurnCount);
+    }
+
+    [Fact]
     public void ResolveWindow_UsesTheServicesClock()
     {
         var (service, _, _, _) = Build();
@@ -210,6 +223,19 @@ public class TurnPullServiceTests
     private sealed class FixedClock(DateTime utc) : TimeProvider
     {
         public override DateTimeOffset GetUtcNow() => new(utc, TimeSpan.Zero);
+    }
+
+    /// <summary>A clock that moves on each time it is read, as the real one does between resolving a window and pulling it.</summary>
+    private sealed class SteppingClock(DateTime start, TimeSpan step) : TimeProvider
+    {
+        private DateTime _now = start;
+
+        public override DateTimeOffset GetUtcNow()
+        {
+            var value = _now;
+            _now += step;
+            return new DateTimeOffset(value, TimeSpan.Zero);
+        }
     }
 
     private sealed class FakeSource : IVendorTurnSource

@@ -114,6 +114,24 @@ public class TurnPullWindowTests
     }
 
     [Fact]
+    public void Validate_AStartOfExactlyThe30Days_StillPasses_WhenTheClockHasMovedOnSinceItWasMeasured()
+    {
+        var since = Now.AddDays(-30);
+
+        TurnPullWindow.Validate(since, Now, Now.AddMilliseconds(5));      // the service's later reading of the clock
+        TurnPullWindow.Validate(since, Now, Now.Add(TurnPullWindow.ClockGrace));
+        Assert.Throws<InvalidOperationException>(() => TurnPullWindow.Validate(since, Now, Now.Add(TurnPullWindow.ClockGrace).AddSeconds(1)));
+    }
+
+    [Fact]
+    public void Validate_TheRefusalOfAnOldStart_SuggestsAStartInsideTheLimit()
+    {
+        var error = Assert.Throws<InvalidOperationException>(() => TurnPullWindow.Validate(Now.AddDays(-31), Now.AddDays(-30), Now));
+
+        Assert.Contains("for example 29d", error.Message);
+    }
+
+    [Fact]
     public void Validate_AppliesTheSameRulesToAnyCaller()
     {
         TurnPullWindow.Validate(Now.AddDays(-30), Now, Now);
