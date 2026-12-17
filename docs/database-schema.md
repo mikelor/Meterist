@@ -4,12 +4,12 @@
 to a server-based RDBMS once hosted).
 **File location:** `%LOCALAPPDATA%\Meterist\meterist.db`.
 **Created/versioned by:** EF Core migrations in
-`src/Meterist.Data/Migrations/` — as of this writing, ten migrations:
+`src/Meterist.Data/Migrations/` — as of this writing, eleven migrations:
 `20260722033812_InitialCreate`, `20261119172104_AddDailySpendRecordSource`,
 `20261120160643_AddUserDailyUsageRecords`, `20261120183237_AddDailySpendBreakdownRecords`,
 `20261120193404_AddMemberRosterRecords`, `20261121063137_AddMemberRosterIsScimManaged` and
 `20261121065711_AddActivitySummaryRecords` and `20261121071447_AddSpendLimitRecords`, `20261121165035_AddSpendLimitPriorPeriodSpend` and
-`20261121192631_AddUserActivityRecords`.
+`20261121192631_AddUserActivityRecords` and `20261217053518_AddAssistantTurns`.
 
 This document is generated from the **live database schema**, not from the
 C# model or migration source alone — those can drift from what's actually on
@@ -279,6 +279,67 @@ and any day with no stored rows where the organisation's own active-user count s
 day the stored rows become exactly what came back: a revised count updates, a person who no longer appears is removed, and a
 day that was not fetched is never touched. The first `extract` after a day is published stores it, so activity trails spend by a day.
 
+### `AssistantTurns` and `AssistantTurnSteps`
+
+One assistant turn and the steps the vendor ran to answer it (`Meterist.Core.Models.AssistantTurn` and `AssistantTurnStep`). Added by
+`AddAssistantTurns` for the model-selection evaluation (epic #120): it records which prompt was sent, which model or models ran
+(including when the Auto picker chooses), the tokens each model call used, and the IDs that tie the turn back to the vendor's raw
+logs. It is **evaluation data, not billing**: there is no price column, and nothing here changes a spend figure. **Nothing populates
+the tables yet** (the Gemini source is later in the epic). **Personal data:** the user identity, and, when capture is on, the prompt text.
+
+`AssistantTurns` (one row per turn):
+
+| Column | Type (SQLite) | Nullable | Notes |
+|---|---|---|---|
+| `Id` | `INTEGER` | No | Surrogate PK, `AUTOINCREMENT`. Shadow property. |
+| `TenantId` | `TEXT` | No | |
+| `VendorId` | `TEXT` | No | |
+| `TraceId` | `TEXT` | No | The vendor's trace ID for the turn (max 128). Part of the natural key, and the join to the vendor's raw logs. |
+| `LogInsertId` | `TEXT` | Yes | The log entry's own ID, to find the raw entry again (max 128). |
+| `SessionId` | `TEXT` | Yes | The vendor's session ID when the source carries one (max 256). Whether Gemini's audit log does is open (issue #131). |
+| `AppId` | `TEXT` | No | The vendor's app (engine) the turn ran in (max 256). |
+| `OccurredAt` | `TEXT` | No | When the vendor logged the turn, **UTC** (`yyyy-MM-dd HH:mm:ss.fffffff`). Read back as a UTC `DateTime`. |
+| `StartedAt` | `TEXT` | Yes | When the turn started according to its trace, UTC. Null when there is no trace. |
+| `DurationMs` | `INTEGER` | Yes | |
+| `UserId` | `TEXT` | No | The vendor's stable user id, lowercased (max 256). **Personal data.** |
+| `UserEmail` | `TEXT` | Yes | Max 320. **Personal data.** |
+| `SelectionMode` | `TEXT` | No | `Unknown`, `Auto` or `Explicit`, stored as text. |
+| `RequestedModel` | `TEXT` | Yes | The model the person asked for, when they chose one (max 128). |
+| `AuditModel` | `TEXT` | Yes | The model the audit log recorded for the turn (max 128). It can differ from the models in the steps on an Auto turn; both are kept, neither overwritten. |
+| `AnswerState` | `TEXT` | Yes | The vendor's own state for the answer, as given (max 64). |
+| `PromptText` | `TEXT` | Yes | **The prompt, only when the tenant's prompt capture is on** (test tenants only). Never logged or printed, and never in the client spend report. The response is never stored. |
+| `PromptCharCount` | `INTEGER` | No | The prompt's length in characters, known even when the text is not stored. |
+| `CallCount` | `INTEGER` | No | Model calls in the turn. |
+| `InputTokens`, `OutputTokens` | `INTEGER` | No | Summed over the model calls. When `Traced` is `0` these are unknown, not zero. |
+| `Traced` | `INTEGER` | No | `1` when a trace was found for the turn. |
+| `RunLabel` | `TEXT` | Yes | A free-text label an evaluator sets for a run of prompts (max 128). |
+
+`AssistantTurnSteps` (a turn's steps in the order they happened):
+
+| Column | Type (SQLite) | Nullable | Notes |
+|---|---|---|---|
+| `Id` | `INTEGER` | No | Surrogate PK, `AUTOINCREMENT`. Shadow property. |
+| `TurnId` | `INTEGER` | No | Foreign key to `AssistantTurns.Id`, **`ON DELETE CASCADE`**: deleting a turn deletes its steps. Shadow property. |
+| `Ordinal` | `INTEGER` | No | The step's position in the turn, from 0. |
+| `Kind` | `TEXT` | No | `GenerateContent`, `ExecuteTool`, `InvokeConnector`, `Search` or `Other`, stored as text. |
+| `Name` | `TEXT` | No | The model for a model call; the vendor's span name for a tool, connector or search (max 256). Never content. |
+| `StartedAt` | `TEXT` | Yes | UTC. |
+| `DurationMs` | `INTEGER` | Yes | |
+| `InputTokens`, `OutputTokens` | `INTEGER` | Yes | Set for a model call; null for other steps. |
+
+**Natural keys / unique indexes:** `IX_AssistantTurns_TenantId_VendorId_TraceId` on `(TenantId, VendorId, TraceId)` and
+`IX_AssistantTurnSteps_TurnId_Ordinal` on `(TurnId, Ordinal)`, both **unique**. `IX_AssistantTurns_TenantId_VendorId_OccurredAt`
+serves range reads.
+
+**Never made worse by a re-read.** Rows are upserted by trace ID (`TurnMerger`): a later read of a turn may add to it but never
+degrades it. An untraced read never erases a stored trace, a read with fewer steps never replaces more, a null or empty prompt never
+replaces a stored prompt, and a known mode, model, answer state or user email is never replaced by an unknown one. A stored turn is
+never removed because the vendor's logs aged out, so turns outlive the vendor's 30-day retention. Only `turns purge` deletes them,
+or clears just the prompt text.
+
+**Plain-text storage.** The SQLite file holds the prompt text unencrypted (DPAPI protects only the stored credential), so keep the
+file, its backups and any export of it as carefully as the prompts deserve.
+
 ### `RawDailyExtractionRecords`
 
 Raw, unnormalized vendor API responses, kept alongside the normalized
@@ -356,7 +417,7 @@ deliberately, so that migrating to a server-based RDBMS later (`architecture.md`
 Captured via `scripts/DumpSchema.cmd` (`sqlite3 <db> ".schema"`) against the
 live database, 2026-11-19 (after `AddDailySpendRecordSource` was applied). The
 `UserDailyUsageRecords` and `DailySpendBreakdownRecords` tables and their indexes at the end
-were added afterwards (as were `MemberRosterRecords`, `ActivitySummaryRecords`, `SpendLimitRecords` and `UserActivityRecords`), taken from a freshly migrated empty database,
+were added afterwards (as were `MemberRosterRecords`, `ActivitySummaryRecords`, `SpendLimitRecords`, `UserActivityRecords`, `AssistantTurns` and `AssistantTurnSteps`), taken from a freshly migrated empty database,
 not the live file; regenerate the whole dump from the live database once
 `AddMemberRosterRecords` has been applied there:
 
@@ -514,4 +575,79 @@ CREATE TABLE IF NOT EXISTS "UserActivityRecords" (
     "DetailJson" TEXT NULL
 );
 CREATE UNIQUE INDEX "IX_UserActivityRecords_TenantId_VendorId_Date_UserId" ON "UserActivityRecords" ("TenantId", "VendorId", "Date", "UserId");
+CREATE TABLE IF NOT EXISTS "AssistantTurns" (
+
+    "Id" INTEGER NOT NULL CONSTRAINT "PK_AssistantTurns" PRIMARY KEY AUTOINCREMENT,
+
+    "TenantId" TEXT NOT NULL,
+
+    "VendorId" TEXT NOT NULL,
+
+    "TraceId" TEXT NOT NULL,
+
+    "LogInsertId" TEXT NULL,
+
+    "SessionId" TEXT NULL,
+
+    "AppId" TEXT NOT NULL,
+
+    "OccurredAt" TEXT NOT NULL,
+
+    "StartedAt" TEXT NULL,
+
+    "DurationMs" INTEGER NULL,
+
+    "UserId" TEXT NOT NULL,
+
+    "UserEmail" TEXT NULL,
+
+    "SelectionMode" TEXT NOT NULL,
+
+    "RequestedModel" TEXT NULL,
+
+    "AuditModel" TEXT NULL,
+
+    "AnswerState" TEXT NULL,
+
+    "PromptText" TEXT NULL,
+
+    "PromptCharCount" INTEGER NOT NULL,
+
+    "CallCount" INTEGER NOT NULL,
+
+    "InputTokens" INTEGER NOT NULL,
+
+    "OutputTokens" INTEGER NOT NULL,
+
+    "Traced" INTEGER NOT NULL,
+
+    "RunLabel" TEXT NULL
+
+);
+CREATE INDEX "IX_AssistantTurns_TenantId_VendorId_OccurredAt" ON "AssistantTurns" ("TenantId", "VendorId", "OccurredAt");
+CREATE UNIQUE INDEX "IX_AssistantTurns_TenantId_VendorId_TraceId" ON "AssistantTurns" ("TenantId", "VendorId", "TraceId");
+CREATE TABLE IF NOT EXISTS "AssistantTurnSteps" (
+
+    "Id" INTEGER NOT NULL CONSTRAINT "PK_AssistantTurnSteps" PRIMARY KEY AUTOINCREMENT,
+
+    "Ordinal" INTEGER NOT NULL,
+
+    "Kind" TEXT NOT NULL,
+
+    "Name" TEXT NOT NULL,
+
+    "StartedAt" TEXT NULL,
+
+    "DurationMs" INTEGER NULL,
+
+    "InputTokens" INTEGER NULL,
+
+    "OutputTokens" INTEGER NULL,
+
+    "TurnId" INTEGER NOT NULL,
+
+    CONSTRAINT "FK_AssistantTurnSteps_AssistantTurns_TurnId" FOREIGN KEY ("TurnId") REFERENCES "AssistantTurns" ("Id") ON DELETE CASCADE
+
+);
+CREATE UNIQUE INDEX "IX_AssistantTurnSteps_TurnId_Ordinal" ON "AssistantTurnSteps" ("TurnId", "Ordinal");
 ```

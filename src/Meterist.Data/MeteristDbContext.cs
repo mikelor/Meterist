@@ -1,5 +1,6 @@
 using Meterist.Core.Models;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 
 namespace Meterist.Data;
 
@@ -20,6 +21,8 @@ public sealed class MeteristDbContext : DbContext
     public DbSet<ActivitySummaryRecord> ActivitySummaryRecords => Set<ActivitySummaryRecord>();
     public DbSet<SpendLimitRecord> SpendLimitRecords => Set<SpendLimitRecord>();
     public DbSet<UserActivityRecord> UserActivityRecords => Set<UserActivityRecord>();
+    public DbSet<AssistantTurn> AssistantTurns => Set<AssistantTurn>();
+    public DbSet<AssistantTurnStep> AssistantTurnSteps => Set<AssistantTurnStep>();
 
     public DbSet<RawDailyExtractionRecord> RawDailyExtractionRecords => Set<RawDailyExtractionRecord>();
 
@@ -82,6 +85,65 @@ public sealed class MeteristDbContext : DbContext
 
             // Derived from the counts, not stored.
             entity.Ignore(r => r.HasHeadlineActivity);
+        });
+
+        // Times are UTC. SQLite hands DateTime back with an unspecified kind, so it is stamped UTC on the way out, and a local
+        // time is made UTC on the way in.
+        var utc = new ValueConverter<DateTime, DateTime>(
+            v => v.Kind == DateTimeKind.Local ? v.ToUniversalTime() : v,
+            v => DateTime.SpecifyKind(v, DateTimeKind.Utc));
+        var utcOrNull = new ValueConverter<DateTime?, DateTime?>(
+            v => v.HasValue && v.Value.Kind == DateTimeKind.Local ? v.Value.ToUniversalTime() : v,
+            v => v.HasValue ? DateTime.SpecifyKind(v.Value, DateTimeKind.Utc) : v);
+
+        modelBuilder.Entity<AssistantTurn>(entity =>
+        {
+            entity.Property<int>("Id").ValueGeneratedOnAdd();
+            entity.HasKey("Id");
+
+            // Natural key: the vendor's trace id is the turn's identity, so reading the same turn again is an upsert.
+            entity.HasIndex(t => new { t.TenantId, t.VendorId, t.TraceId }).IsUnique();
+
+            // Range reads (turns list, export, the report) use the leading columns and the time.
+            entity.HasIndex(t => new { t.TenantId, t.VendorId, t.OccurredAt });
+
+            entity.Property(t => t.TraceId).HasMaxLength(128);
+            entity.Property(t => t.LogInsertId).HasMaxLength(128);
+            entity.Property(t => t.SessionId).HasMaxLength(256);
+            entity.Property(t => t.AppId).HasMaxLength(256);
+            entity.Property(t => t.UserId).HasMaxLength(256);
+            entity.Property(t => t.UserEmail).HasMaxLength(320);
+            entity.Property(t => t.RequestedModel).HasMaxLength(128);
+            entity.Property(t => t.AuditModel).HasMaxLength(128);
+            entity.Property(t => t.AnswerState).HasMaxLength(64);
+            entity.Property(t => t.RunLabel).HasMaxLength(128);
+
+            // Stored as text so the column is readable in ad-hoc SQL and reordering the enum cannot relabel history.
+            entity.Property(t => t.SelectionMode).HasConversion<string>().HasMaxLength(16);
+
+            entity.Property(t => t.OccurredAt).HasConversion(utc);
+            entity.Property(t => t.StartedAt).HasConversion(utcOrNull);
+
+            entity.HasMany(t => t.Steps)
+                .WithOne()
+                .HasForeignKey("TurnId")
+                .HasPrincipalKey("Id")
+                .IsRequired()
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<AssistantTurnStep>(entity =>
+        {
+            entity.Property<int>("Id").ValueGeneratedOnAdd();
+            entity.HasKey("Id");
+            entity.Property<int>("TurnId");
+
+            // A turn's steps are numbered from 0 in the order they happened.
+            entity.HasIndex("TurnId", nameof(AssistantTurnStep.Ordinal)).IsUnique();
+
+            entity.Property(s => s.Kind).HasConversion<string>().HasMaxLength(32);
+            entity.Property(s => s.Name).HasMaxLength(256);
+            entity.Property(s => s.StartedAt).HasConversion(utcOrNull);
         });
 
         modelBuilder.Entity<SpendLimitRecord>(entity =>
