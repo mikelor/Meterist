@@ -1041,6 +1041,20 @@ standard resilience handler in ServiceDefaults; whether its retry honours a 429'
 Cloud Logging's `fields` partial-response parameter could keep `serviceTextReply` off the wire (to look at in issue #131). It has
 not run against a live project.
 
+**The Trace read client (issue #124).** `HttpGeminiTraceRepository` GETs `https://cloudtrace.googleapis.com/v1/projects/<project>/traces`
+with `view=COMPLETE`, `pageSize=100`, `filter=span:generate_content`, the window as `startTime` and `endTime` (UTC, at most 30
+days), following `nextPageToken` with the same query and refusing a repeated or blank token, an unreadable body or any error
+status rather than return a partial window. Raw control characters in the body (they occur in span labels) are replaced by spaces
+before parsing. Each trace is reduced to its start (the root `AssistantService/StreamAssist` span, else the earliest span), the
+root's duration, and its steps in start order: a `generate_content` span is a model call (model from `gen_ai.request.model`, else the
+span name, with `gen_ai.usage.input_tokens` and `gen_ai.usage.output_tokens`, a missing or non-whole count being null and not zero),
+and `execute_tool`, `invoke_connector` and `DiscoverySearchService/Search` spans are tool, connector and search steps named by their
+span name. The root and `invoke_agent` spans only frame the turn and are not steps. No other label is read, except `cloud.resource.id`,
+which is used only to drop traces of another app in the project (a trace that names no app is kept for the join to decide). The
+`X-Goog-User-Project` header the spike sent is not sent: it was for a person's credentials, and a service account in the project does
+not need it. Quota and retry behaviour are the standard resilience handler's and unverified, as for the audit-log client. It has not run
+against a live project.
+
 **Credential settings (issue #122).** Turn capture reads `DiscoveryEngineProjectId` and `DiscoveryEngineLocation` (shared with the
 licence roster) plus two optional fields in the stored credential: `AppId` (the engine id; absent means no turn capture) and
 `PromptCapture` (default `false`; test tenants only; see the user guide). The licence roster already checks its ids with `GeminiIdentifiers.RequireSafe`, and the turn clients (#123, #124) will do the
