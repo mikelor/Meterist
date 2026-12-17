@@ -1069,6 +1069,17 @@ never replaced. Every text field is cut to its column (a blank one is left out),
 invalid and skipped, so one odd value cannot fail a pull (a test runs worst-case values through the real repository). The prompt's character count is in
 UTF-16 units and is 0 when the prompt was not read. The result carries counts only, never a prompt or a user. It has not seen a live entry.
 
+**The observability read (issue #126).** `HttpGeminiEngineSettingsRepository` sends one **GET** of the Discovery Engine v1alpha Engine
+(`/v1alpha/projects/<project>/locations/<location>/collections/default_collection/engines/<app>`, the host from the location as for
+the licence roster) and reads only `observabilityConfig.observabilityEnabled` and `observabilityConfig.sensitiveLoggingEnabled`. It can
+never write: the client is registered behind a handler that refuses any method but GET before a network call is made (tested through the
+real registration), and the class itself names no other method. Protobuf JSON omits a false boolean, so
+inside a present `observabilityConfig` a missing flag is off; a response with no `observabilityConfig` at all is **unknown**, not off,
+because whether a GET returns the field is unconfirmed. When observability is off the content setting is reported off too, as the
+vendor ignores it then. `TurnCaptureWarnings` turns the state into plain warnings (observability off, unknown, or capture on with
+content logging off) that name no user, prompt or id; a pull that cannot read the settings continues with a warning. The role needed
+(a Discovery Engine viewer role) is unconfirmed. It has not run against a live project.
+
 **Credential settings (issue #122).** Turn capture reads `DiscoveryEngineProjectId` and `DiscoveryEngineLocation` (shared with the
 licence roster) plus two optional fields in the stored credential: `AppId` (the engine id; absent means no turn capture) and
 `PromptCapture` (default `false`; test tenants only; see the user guide). The licence roster already checks its ids with `GeminiIdentifiers.RequireSafe`, and the turn clients (#123, #124) will do the

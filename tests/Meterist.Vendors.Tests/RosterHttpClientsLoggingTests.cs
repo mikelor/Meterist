@@ -22,7 +22,7 @@ public class RosterHttpClientsLoggingTests
 {
     private const string Cursor = "user_CURSOR_ID_SECRET";
     private static readonly string[] Secrets =
-        [Cursor, "user_FIRST", "user_SECOND", "first@example.test", "second@example.test", "First Person", "Second Person", "the-admin-key", "after=", "GEMINI_TOKEN_SECRET", "gem1@example.test", "gem2@example.test", "Gem One", "pageToken", "GEMINI_PAGE_TOKEN_x", "AUDIT_PROMPT_SENTINEL", "AUDIT_RESPONSE_SENTINEL", "audit1@example.test", "AUDIT_PAGE_TOKEN_x", "entries:list", "TRACE_LABEL_SENTINEL", "TRACE_PAGE_TOKEN_x"];
+        [Cursor, "user_FIRST", "user_SECOND", "first@example.test", "second@example.test", "First Person", "Second Person", "the-admin-key", "after=", "GEMINI_TOKEN_SECRET", "gem1@example.test", "gem2@example.test", "Gem One", "pageToken", "GEMINI_PAGE_TOKEN_x", "AUDIT_PROMPT_SENTINEL", "AUDIT_RESPONSE_SENTINEL", "audit1@example.test", "AUDIT_PAGE_TOKEN_x", "entries:list", "TRACE_LABEL_SENTINEL", "TRACE_PAGE_TOKEN_x", "ENGINE_NAME_SENTINEL"];
 
     [Fact]
     public async Task TheChatGptRosterClient_WritesNoRequestLogAtAll_AndNothingPersonal()
@@ -192,6 +192,37 @@ public class RosterHttpClientsLoggingTests
 
     private const string TracePage2 =
         """{ "traces": [ { "traceId": "trace-b", "spans": [ { "name": "generate_content m", "startTime": "2026-12-01T11:00:00Z", "endTime": "2026-12-01T11:00:01Z", "labels": { "gen_ai.prompt": "TRACE_LABEL_SENTINEL" } } ] } ] }""";
+
+    [Fact]
+    public async Task TheGeminiEngineSettingsClient_WritesNoRequestLogAtAll_AndNothingFromTheEngine()
+    {
+        var logs = new CapturingProvider();
+        var handler = new PagedHandler(EngineBody, EngineBody);
+        using var provider = Build(
+            logs,
+            services =>
+            {
+                services.AddGeminiEngineSettingsHttpClient();
+                services.AddSingleton<IGeminiAccessTokenProvider>(new FakeGeminiToken());   // replaces the real one: no Google
+            },
+            handler);
+
+        var state = await provider.GetRequiredService<IGeminiEngineSettingsRepository>().GetObservabilityAsync(
+            new GeminiCredential
+            {
+                ServiceAccountJson = "{}", BillingProjectId = "b", BillingDatasetId = "d", BillingTableId = "t",
+                DiscoveryEngineProjectId = "proj-1", AppId = "app-1",
+            },
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal([true], handler.Marked);
+        Assert.Equal(ObservabilitySetting.Enabled, state.Observability);
+        AssertNothingLeaked(logs);
+        Assert.DoesNotContain(logs.Lines, l => l.Category.StartsWith("System.Net.Http.HttpClient", StringComparison.Ordinal));
+    }
+
+    private const string EngineBody =
+        """{ "name": "x/engines/app-1", "displayName": "ENGINE_NAME_SENTINEL", "observabilityConfig": { "observabilityEnabled": true } }""";
 
     private sealed class FakeGeminiToken : IGeminiAccessTokenProvider
     {
