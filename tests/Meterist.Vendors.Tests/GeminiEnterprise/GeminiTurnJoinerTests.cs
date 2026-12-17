@@ -69,7 +69,7 @@ public class GeminiTurnJoinerTests
         Assert.Equal(["model-a", "execute_tool lookup", "model-b"], turn.Steps.Select(s => s.Name));
         Assert.Equal([TurnStepKind.GenerateContent, TurnStepKind.ExecuteTool, TurnStepKind.GenerateContent], turn.Steps.Select(s => s.Kind));
         Assert.Null(turn.Steps[1].InputTokens);
-        Assert.Equal((0, 0, 0, 0, 0), (result.UntracedTurns, result.UnmatchedTraces, result.DuplicateEntries, result.TurnsWithoutUser, result.ElidedPrompts));
+        Assert.Equal((0, 0, 0, 0, 0, 0), (result.UntracedTurns, result.UnmatchedTraces, result.DuplicateEntries, result.TurnsWithoutUser, result.ElidedPrompts, result.InvalidEntries));
     }
 
     [Fact]
@@ -141,12 +141,14 @@ public class GeminiTurnJoinerTests
     {
         var result = Join([Entry("ABC123")], [Trace("abc123", Call("m", 5, 1, 1))]);
 
-        Assert.True(Assert.Single(result.Turns).Traced);
+        var turn = Assert.Single(result.Turns);
+        Assert.True(turn.Traced);
+        Assert.Equal("abc123", turn.TraceId);   // the key is lowercased, so one turn is one key however a source cased it
         Assert.Equal(0, result.UnmatchedTraces);
     }
 
     [Fact]
-    public void ADuplicateEntry_KeepsTheMoreCompleteOne_AndCountsTheOther()
+    public void DuplicateEntries_AreCombinedFieldByField_WhateverTheirOrder()
     {
         var thin = Entry(model: null, user: null, state: null);
         var full = Entry(prompt: "synthetic prompt");
@@ -158,6 +160,127 @@ public class GeminiTurnJoinerTests
         Assert.Equal("synthetic prompt", Assert.Single(first.Turns).PromptText);
         Assert.Equal("synthetic prompt", Assert.Single(second.Turns).PromptText);
         Assert.Equal("model-audit", Assert.Single(second.Turns).AuditModel);
+    }
+
+    [Fact]
+    public void DuplicateEntriesThatTie_GiveTheSameTurnInEveryOrder_AndCombineWhatEachKnows()
+    {
+        // Equally complete, but each knows something the other does not, and they disagree on the time.
+        var a = Entry(at: T0.AddSeconds(2), model: "model-1", state: null, prompt: null);
+        var b = Entry(at: T0, model: "model-2", state: "SUCCEEDED", prompt: null);
+        var withSession = new AuditTurnEntry
+        {
+            Timestamp = T0.AddSeconds(1), TraceId = "trace-1", AppId = "app-1", UserPrincipal = "ann@example.test", SelectionMode = TurnSelectionMode.Auto,
+            Model = "model-3", SessionId = "sess-2", InsertId = "ins-z", RequestedModel = "req-1",
+        };
+
+        AssistantTurn[] orders =
+        [
+            Assert.Single(Join([a, b, withSession], []).Turns),
+            Assert.Single(Join([withSession, b, a], []).Turns),
+            Assert.Single(Join([b, a, withSession], []).Turns),
+        ];
+
+        Assert.All(orders, t => Assert.True(TurnMerger.AreSame(orders[0], t)));
+        Assert.Equal(T0, orders[0].OccurredAt);   // dated by the earliest entry
+        Assert.Equal("SUCCEEDED", orders[0].AnswerState);   // a field one entry lacked is filled from the other
+        Assert.Equal("req-1", orders[0].RequestedModel);
+        Assert.False(string.IsNullOrEmpty(orders[0].SessionId));
+    }
+
+    [Fact]
+    public void EntriesWhoseTraceIdDiffersOnlyByCase_AreOneTurn_InEveryOrder()
+    {
+        var upper = Entry("ABC", model: "model-x");
+        var lower = Entry("abc", model: "model-x");
+
+        var first = Join([upper, lower], []);
+        var second = Join([lower, upper], []);
+
+        Assert.Equal(1, first.DuplicateEntries);
+        Assert.Equal("abc", Assert.Single(first.Turns).TraceId);
+        Assert.Equal("abc", Assert.Single(second.Turns).TraceId);
+    }
+
+    [Fact]
+    public void DuplicateTraces_ThatTieOnStepCount_ChooseTheSameOneInEveryOrder()
+    {
+        var early = new TurnTrace { TraceId = "trace-1", StartedAt = T0, DurationMs = 100, Steps = [Call("m", 1, 1, 1)] };
+        var late = new TurnTrace { TraceId = "TRACE-1", StartedAt = T0.AddSeconds(5), DurationMs = 900, Steps = [Call("m", 99, 9, 1)] };
+
+        var first = Assert.Single(Join([Entry()], [early, late]).Turns);
+        var second = Assert.Single(Join([Entry()], [late, early]).Turns);
+
+        Assert.True(TurnMerger.AreSame(first, second));
+        Assert.Equal(T0, first.StartedAt);   // the earlier start wins the tie
+    }
+
+    [Fact]
+    public void TextFieldsAreCutToTheirColumns_AndBlankOnesAreLeftOut()
+    {
+        var entry = new AuditTurnEntry
+        {
+            Timestamp = T0, TraceId = "trace-1", AppId = "app-1", UserPrincipal = new string('u', 300) + "@example.test",
+            InsertId = new string('i', 200), SessionId = new string('s', 300), Model = new string('m', 200), RequestedModel = "   ",
+            AnswerState = new string('a', 100),
+        };
+
+        var turn = Assert.Single(Join([entry], [Trace("trace-1", Call(new string('n', 400), 1, 1, 1))], new string('r', 200)).Turns);
+
+        Assert.Equal(256, turn.UserId.Length);
+        Assert.Null(turn.UserEmail);   // cut mid-address, so it is no longer an email
+        Assert.Equal(128, turn.LogInsertId!.Length);
+        Assert.Equal(256, turn.SessionId!.Length);
+        Assert.Equal(128, turn.AuditModel!.Length);
+        Assert.Null(turn.RequestedModel);
+        Assert.Equal(64, turn.AnswerState!.Length);
+        Assert.Equal(128, turn.RunLabel!.Length);
+        Assert.Equal(256, turn.Steps[0].Name.Length);
+    }
+
+    [Fact]
+    public void AnEntryWithABlankOrTooLongTraceOrAppId_IsCountedAndLeftOut_NotFatal()
+    {
+        var good = Entry("trace-ok");
+        var longApp = new AuditTurnEntry { Timestamp = T0, TraceId = "t2", AppId = new string('a', 257) };
+        var blankApp = new AuditTurnEntry { Timestamp = T0, TraceId = "t3", AppId = "  " };
+        var longTrace = new AuditTurnEntry { Timestamp = T0, TraceId = new string('t', 129), AppId = "app-1" };
+
+        var result = Join([good, longApp, blankApp, longTrace], []);
+
+        Assert.Equal(["trace-ok"], result.Turns.Select(t => t.TraceId));
+        Assert.Equal(3, result.InvalidEntries);
+    }
+
+    [Fact]
+    public void NegativeTokenCountsAreNoCount_AndSumsSaturateInsteadOfOverflowing()
+    {
+        var result = Join(
+            [Entry()],
+            [Trace("trace-1", Call("m", -5, -1, 1), Call("m", long.MaxValue, 5, 2), Call("m", 10, 5, 3))]);
+
+        var turn = Assert.Single(result.Turns);
+        Assert.Null(turn.Steps[0].InputTokens);
+        Assert.Equal(long.MaxValue, turn.InputTokens);
+        Assert.Equal(10L, turn.OutputTokens);
+        Assert.Equal(3, turn.CallCount);
+    }
+
+    [Fact]
+    public void ReJoiningTheSameInputs_GivesTurnsTheMergeRuleSeesAsUnchanged()
+    {
+        AuditTurnEntry[] entries = [Entry("a", prompt: "synthetic prompt"), Entry("b", user: "Bob@Example.test")];
+        TurnTrace[] traces = [Trace("a", Call("m", 1, 1, 2), Tool("execute_tool x", 1)), Trace("b", Call("n", 2, 2, 1))];
+
+        var first = Join(entries, traces, "run-1");
+        var again = Join(entries.Reverse(), traces.Reverse(), "run-1");
+
+        Assert.Equal(first.Turns.Count, again.Turns.Count);
+        for (var i = 0; i < first.Turns.Count; i++)
+        {
+            Assert.True(TurnMerger.AreSame(first.Turns[i], again.Turns[i]));
+            Assert.True(TurnMerger.AreSame(first.Turns[i], TurnMerger.Merge(first.Turns[i], again.Turns[i])));
+        }
     }
 
     [Fact]
@@ -192,7 +315,7 @@ public class GeminiTurnJoinerTests
 
         Assert.All(result.Turns, t =>
         {
-            Assert.Equal("unknown", t.UserId);
+            Assert.Equal("(unknown)", t.UserId);
             Assert.Null(t.UserEmail);
         });
         Assert.Equal(2, result.TurnsWithoutUser);
@@ -205,12 +328,18 @@ public class GeminiTurnJoinerTests
     [InlineData("principal://iam.googleapis.com/locations/global/workforcePools/pool-1/subject/Ann@Example.test", "ann@example.test", "ann@example.test")]
     [InlineData("PRINCIPAL://iam.googleapis.com/locations/global/workforcePools/pool-1/subject/abc-123", "abc-123", null)]
     [InlineData("principal://iam.googleapis.com/locations/global/workforcePools/pool-1/subject/a/b", "a/b", null)]
-    [InlineData("serviceAccount:svc@proj.iam.gserviceaccount.com", "serviceaccount:svc@proj.iam.gserviceaccount.com", "serviceaccount:svc@proj.iam.gserviceaccount.com")]
+    [InlineData("serviceAccount:svc@proj.iam.gserviceaccount.com", "serviceaccount:svc@proj.iam.gserviceaccount.com", null)]   // not an email: it has a prefix
+    [InlineData("user:principal://iam.googleapis.com/locations/global/workforcePools/pool-1/subject/Ann@Example.test", "ann@example.test", "ann@example.test")]
+    [InlineData("principalSet://iam.googleapis.com/locations/global/workforcePools/pool-1/group/g1", "principalset://iam.googleapis.com/locations/global/workforcepools/pool-1/group/g1", null)]
+    [InlineData("ann+tag@example.test", "ann+tag@example.test", "ann+tag@example.test")]
+    [InlineData("a@b@c", "a@b@c", null)]
+    [InlineData("an n@example.test", "an n@example.test", null)]
+    [InlineData("principal://iam.googleapis.com/locations/global/workforcePools/pool-1/subject/x/subject/y", "x/subject/y", null)]
     [InlineData("some-opaque-id", "some-opaque-id", null)]
-    [InlineData("principal://iam.googleapis.com/locations/global/workforcePools/pool-1/subject/", "unknown", null)]
-    [InlineData("", "unknown", null)]
-    [InlineData("   ", "unknown", null)]
-    [InlineData(null, "unknown", null)]
+    [InlineData("principal://iam.googleapis.com/locations/global/workforcePools/pool-1/subject/", "(unknown)", null)]
+    [InlineData("", "(unknown)", null)]
+    [InlineData("   ", "(unknown)", null)]
+    [InlineData(null, "(unknown)", null)]
     public void ParseUser_GivesAStableLowercaseIdAndAnEmailOnlyWhenThereIsOne(string? principal, string id, string? email) =>
         Assert.Equal((id, email), GeminiTurnJoiner.ParseUser(principal));
 
@@ -271,7 +400,7 @@ public class GeminiTurnJoinerTests
         var names = typeof(TurnJoinResult).GetProperties().Select(p => p.Name).ToList();
 
         Assert.Equal(
-            ["DuplicateEntries", "ElidedPrompts", "Turns", "TurnsWithoutUser", "UnmatchedTraces", "UntracedTurns"],
+            ["DuplicateEntries", "ElidedPrompts", "InvalidEntries", "Turns", "TurnsWithoutUser", "UnmatchedTraces", "UntracedTurns"],
             names.Order(StringComparer.Ordinal));
     }
 
@@ -281,6 +410,6 @@ public class GeminiTurnJoinerTests
         var result = Join([], []);
 
         Assert.Empty(result.Turns);
-        Assert.Equal((0, 0, 0, 0, 0), (result.UntracedTurns, result.UnmatchedTraces, result.DuplicateEntries, result.TurnsWithoutUser, result.ElidedPrompts));
+        Assert.Equal((0, 0, 0, 0, 0, 0), (result.UntracedTurns, result.UnmatchedTraces, result.DuplicateEntries, result.TurnsWithoutUser, result.ElidedPrompts, result.InvalidEntries));
     }
 }
