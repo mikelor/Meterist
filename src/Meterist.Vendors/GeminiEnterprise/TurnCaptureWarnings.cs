@@ -15,7 +15,7 @@ public static class TurnCaptureWarnings
         {
             case ObservabilitySetting.Disabled:
                 warnings.Add(
-                    "Observability is off for the Gemini Enterprise app, so its user-activity log is not written and no turns can be read. "
+                    "Observability is off for the Gemini Enterprise app, so new turns are not being logged (turns logged earlier can still be read). "
                     + "Someone with admin rights has to turn it on; Meterist never changes the app.");
                 break;
             case ObservabilitySetting.Unknown:
@@ -25,13 +25,13 @@ public static class TurnCaptureWarnings
                 break;
         }
 
-        if (promptCapture && state.Observability != ObservabilitySetting.Disabled)
+        if (promptCapture && state.Observability == ObservabilitySetting.Enabled)
         {
             if (state.ContentLogging == ObservabilitySetting.Disabled)
             {
                 warnings.Add(
-                    "Prompt capture is on, but content logging (sensitive logging) is off for the app, so the log holds a placeholder instead "
-                    + "of each prompt and no prompt text can be captured.");
+                    "Prompt capture is on, but content logging (sensitive logging) appears to be off for the app, so the log probably holds a "
+                    + "placeholder instead of each prompt and no prompt text can be captured.");
             }
             else if (state.ContentLogging == ObservabilitySetting.Unknown)
             {
@@ -46,7 +46,7 @@ public static class TurnCaptureWarnings
     /// <summary>A warning for a pull that, with prompt capture on, found prompts replaced by the placeholder; null when there were none.</summary>
     public static string? FromElidedPrompts(int elidedPrompts) =>
         elidedPrompts > 0
-            ? $"{elidedPrompts} turn(s) had their prompt replaced by a placeholder in the log, which means content logging is off for the "
+            ? $"{elidedPrompts} turn(s) had their prompt replaced by a placeholder in the log, which likely means content logging is off for the "
               + "app; those turns are stored without prompt text."
             : null;
 

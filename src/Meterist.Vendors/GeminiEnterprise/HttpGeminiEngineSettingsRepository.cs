@@ -66,6 +66,11 @@ public sealed class HttpGeminiEngineSettingsRepository : IGeminiEngineSettingsRe
     /// <summary>Reads the two flags out of an Engine body. Throws, without echoing the body, when it is not a JSON object.</summary>
     public static EngineObservabilityState Parse(string body)
     {
+        if (string.IsNullOrWhiteSpace(body))
+        {
+            throw new InvalidOperationException("The Discovery Engine response was not a valid engine; cannot read its observability settings.");
+        }
+
         try
         {
             using var document = JsonDocument.Parse(body);

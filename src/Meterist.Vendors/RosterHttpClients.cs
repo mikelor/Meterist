@@ -125,6 +125,7 @@ public static class RosterHttpClients
         services.TryAddSingleton<GeminiEnterprise.IGeminiAccessTokenProvider, GeminiEnterprise.ServiceAccountAccessTokenProvider>();
         services
             .AddHttpClient<GeminiEnterprise.IGeminiEngineSettingsRepository, GeminiEnterprise.HttpGeminiEngineSettingsRepository>()
+            .AddHttpMessageHandler(() => new GeminiEnterprise.GetOnlyHandler())   // read-only, enforced at runtime
             .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
             .RemoveAllLoggers();
 

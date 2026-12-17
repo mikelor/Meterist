@@ -1068,10 +1068,12 @@ only when the id looks like one. A blank principal is the user `(unknown)` (coun
 never replaced. Every text field is cut to its column (a blank one is left out), and an entry whose trace or app ID is blank or too long is counted as
 invalid and skipped, so one odd value cannot fail a pull (a test runs worst-case values through the real repository). The prompt's character count is in
 UTF-16 units and is 0 when the prompt was not read. The result carries counts only, never a prompt or a user. It has not seen a live entry.
+
 **The observability read (issue #126).** `HttpGeminiEngineSettingsRepository` sends one **GET** of the Discovery Engine v1alpha Engine
 (`/v1alpha/projects/<project>/locations/<location>/collections/default_collection/engines/<app>`, the host from the location as for
 the licence roster) and reads only `observabilityConfig.observabilityEnabled` and `observabilityConfig.sensitiveLoggingEnabled`. It can
-never write: there is no PATCH (or any other method) in the class, and a test guards that. Protobuf JSON omits a false boolean, so
+never write: the client is registered behind a handler that refuses any method but GET before a network call is made (tested through the
+real registration), and the class itself names no other method. Protobuf JSON omits a false boolean, so
 inside a present `observabilityConfig` a missing flag is off; a response with no `observabilityConfig` at all is **unknown**, not off,
 because whether a GET returns the field is unconfirmed. When observability is off the content setting is reported off too, as the
 vendor ignores it then. `TurnCaptureWarnings` turns the state into plain warnings (observability off, unknown, or capture on with

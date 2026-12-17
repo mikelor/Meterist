@@ -1,4 +1,6 @@
+using Meterist.Vendors;
 using Meterist.Vendors.GeminiEnterprise;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using WireMock.RequestBuilders;
 using WireMock.ResponseBuilders;
@@ -83,17 +85,62 @@ public class GeminiEngineSettingsTests
         Assert.Null(request.Body);
     }
 
-    [Fact]
-    public void TheRepository_CanOnlySendAGet_ItHasNoPatchOrOtherWriteAnywhere()
+    [Theory]
+    [InlineData("POST")]
+    [InlineData("PUT")]
+    [InlineData("PATCH")]
+    [InlineData("DELETE")]
+    public async Task TheRegisteredClient_RefusesAnythingButAGet_BeforeAnyNetworkCall(string method)
     {
-        // A guard against the class ever growing a write: the only HttpMethod it may name is Get.
-        var source = File.ReadAllText(FindSource("HttpGeminiEngineSettingsRepository.cs"));
-        foreach (var method in new[] { "HttpMethod.Post", "HttpMethod.Put", "HttpMethod.Patch", "HttpMethod.Delete", "PatchAsync", "PostAsync", "PutAsync", "DeleteAsync" })
-        {
-            Assert.DoesNotContain(method, source, StringComparison.Ordinal);
-        }
+        // The real registration, with a handler standing in for the network that records what reaches it.
+        var recorder = new RecordingHandler();
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddGeminiEngineSettingsHttpClient();
+        services.ConfigureAll<Microsoft.Extensions.Http.HttpClientFactoryOptions>(o => o.HttpMessageHandlerBuilderActions.Add(b => b.PrimaryHandler = recorder));
+        using var provider = services.BuildServiceProvider();
+        var client = provider.GetRequiredService<IHttpClientFactory>().CreateClient(nameof(IGeminiEngineSettingsRepository));
 
-        Assert.Contains("HttpMethod.Get", source, StringComparison.Ordinal);
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => client.SendAsync(new HttpRequestMessage(new HttpMethod(method), "https://discoveryengine.googleapis.com/x"), TestContext.Current.CancellationToken));
+
+        Assert.Contains("read-only", error.Message);
+        Assert.Empty(recorder.Requests);
+
+        using var ok = await client.SendAsync(new HttpRequestMessage(HttpMethod.Get, "https://discoveryengine.googleapis.com/x"), TestContext.Current.CancellationToken);
+        Assert.Single(recorder.Requests);
+    }
+
+    [Theory]
+    [InlineData("global", "https://discoveryengine.googleapis.com/v1alpha/projects/proj-1/")]
+    [InlineData("us", "https://us-discoveryengine.googleapis.com/v1alpha/projects/proj-1/")]
+    [InlineData("eu", "https://eu-discoveryengine.googleapis.com/v1alpha/projects/proj-1/")]
+    public async Task TheRegisteredRepository_PicksTheHostFromTheLocation_AndSendsOneGet(string location, string expectedPrefix)
+    {
+        var recorder = new RecordingHandler();
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddGeminiEngineSettingsHttpClient();
+        services.AddSingleton<IGeminiAccessTokenProvider>(new FakeToken());
+        services.ConfigureAll<Microsoft.Extensions.Http.HttpClientFactoryOptions>(o => o.HttpMessageHandlerBuilderActions.Add(b => b.PrimaryHandler = recorder));
+        using var provider = services.BuildServiceProvider();
+
+        var state = await provider.GetRequiredService<IGeminiEngineSettingsRepository>()
+            .GetObservabilityAsync(Credential(location: location), TestContext.Current.CancellationToken);
+
+        Assert.Equal(ObservabilitySetting.Enabled, state.Observability);
+        var request = Assert.Single(recorder.Requests);
+        Assert.StartsWith(expectedPrefix, request.Uri);
+        Assert.EndsWith("/collections/default_collection/engines/app-1", request.Uri);
+        Assert.Equal(HttpMethod.Get, request.Method);
+    }
+
+    [Fact]
+    public async Task Get_ANullOrEmptyBody_IsRefusedWithTheSanitisedMessage()
+    {
+        Assert.Throws<InvalidOperationException>(() => HttpGeminiEngineSettingsRepository.Parse(string.Empty));
+        Assert.Throws<InvalidOperationException>(() => HttpGeminiEngineSettingsRepository.Parse(null!));
+        await Task.CompletedTask;
     }
 
     [Fact]
@@ -113,7 +160,7 @@ public class GeminiEngineSettingsTests
         var state = await Repository(server, logger).GetObservabilityAsync(Credential(), TestContext.Current.CancellationToken);
 
         Assert.DoesNotContain(NameSentinel, state.ToString() ?? string.Empty, StringComparison.Ordinal);
-        Assert.Equal(["Observability", "ContentLogging"], typeof(EngineObservabilityState).GetProperties().Select(p => p.Name));
+        Assert.Equal(["ContentLogging", "Observability"], typeof(EngineObservabilityState).GetProperties().Select(p => p.Name).Order(StringComparer.Ordinal));
         Assert.NotEmpty(logger.Lines);
         foreach (var line in logger.Lines)
         {
@@ -224,7 +271,7 @@ public class GeminiEngineSettingsTests
     }
 
     [Theory]
-    [InlineData(ObservabilitySetting.Disabled, "content logging (sensitive logging) is off")]
+    [InlineData(ObservabilitySetting.Disabled, "appears to be off")]
     [InlineData(ObservabilitySetting.Unknown, "could not be read whether content logging is on")]
     public void Warnings_CaptureOnWithoutContentLogging_Warns(ObservabilitySetting content, string expected)
     {
@@ -245,6 +292,7 @@ public class GeminiEngineSettingsTests
     {
         Assert.Null(TurnCaptureWarnings.FromElidedPrompts(0));
         Assert.Contains("3 turn(s)", TurnCaptureWarnings.FromElidedPrompts(3));
+        Assert.Contains("likely means", TurnCaptureWarnings.FromElidedPrompts(3));
     }
 
     [Fact]
@@ -286,6 +334,20 @@ public class GeminiEngineSettingsTests
         }
 
         throw new FileNotFoundException(file);
+    }
+
+    private sealed class RecordingHandler : HttpMessageHandler
+    {
+        public List<(HttpMethod Method, string Uri)> Requests { get; } = [];
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Requests.Add((request.Method, request.RequestUri!.ToString()));
+            return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+            {
+                Content = new StringContent("""{ "observabilityConfig": { "observabilityEnabled": true } }""", System.Text.Encoding.UTF8, "application/json"),
+            });
+        }
     }
 
     private sealed class FakeToken : IGeminiAccessTokenProvider
