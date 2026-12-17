@@ -115,6 +115,22 @@ public static class RosterHttpClients
         return services;
     }
 
+    /// <summary>
+    /// The read-only GET of a Gemini Enterprise app's observability settings. No base address: the host depends on the app's Discovery
+    /// Engine location, which the repository resolves. Request logging is removed and requests are marked sensitive, as for the other
+    /// Gemini clients; auto-redirect is off because every request carries a bearer token.
+    /// </summary>
+    public static IServiceCollection AddGeminiEngineSettingsHttpClient(this IServiceCollection services)
+    {
+        services.TryAddSingleton<GeminiEnterprise.IGeminiAccessTokenProvider, GeminiEnterprise.ServiceAccountAccessTokenProvider>();
+        services
+            .AddHttpClient<GeminiEnterprise.IGeminiEngineSettingsRepository, GeminiEnterprise.HttpGeminiEngineSettingsRepository>()
+            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
+            .RemoveAllLoggers();
+
+        return services;
+    }
+
     public static IServiceCollection AddClaudeRosterHttpClient(this IServiceCollection services)
     {
         services
