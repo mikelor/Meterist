@@ -43,9 +43,10 @@ public class EfTurnRepositoryTests : IDisposable
         DateTime? at = null,
         string? prompt = "synthetic prompt alpha",
         string? label = null,
+        Guid? vendor = null,
         params AssistantTurnStep[] steps) => new()
     {
-        TenantId = tenant, VendorId = Vendor, TraceId = trace, AppId = "app-1", OccurredAt = at ?? T0, UserId = user,
+        TenantId = tenant, VendorId = vendor ?? Vendor, TraceId = trace, AppId = "app-1", OccurredAt = at ?? T0, UserId = user,
         UserEmail = "a@example.test", SelectionMode = TurnSelectionMode.Auto, AuditModel = "model-audit", AnswerState = "SUCCEEDED",
         LogInsertId = "ins-" + trace, SessionId = "sess-1", PromptText = prompt, PromptCharCount = prompt?.Length ?? 0, RunLabel = label,
         Traced = steps.Length > 0, StartedAt = steps.Length > 0 ? T0 : null, DurationMs = steps.Length > 0 ? 900 : null,
@@ -305,4 +306,139 @@ public class EfTurnRepositoryTests : IDisposable
         Assert.Equal(1, rest);
         Assert.Equal(1, await _context.AssistantTurnSteps.CountAsync(ct));
     }
+
+    [Fact]
+    public async Task Upsert_AFailedSaveOfAStepsOnlyChange_LeavesNothingTrackedToRetry()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await _repository.UpsertAsync("t1", Vendor, [Turn(steps: Call(0, "model-a", 100, 10))], ct);
+        _context.ChangeTracker.Clear();
+
+        // A step insert that fails, so the save throws after the turn's step list has been rewritten.
+        await _context.Database.ExecuteSqlRawAsync(
+            "CREATE TRIGGER fail_step_insert BEFORE INSERT ON AssistantTurnSteps BEGIN SELECT RAISE(ABORT, 'forced'); END;", ct);
+
+        await Assert.ThrowsAnyAsync<Exception>(() => _repository.UpsertAsync(
+            "t1", Vendor, [Turn(steps: [Call(0, "model-a", 100, 10), Call(1, "model-b", 200, 20)])], ct));
+
+        Assert.DoesNotContain(_context.ChangeTracker.Entries(), e => e.Entity is AssistantTurn or AssistantTurnStep);
+
+        // With the cause gone, the next save on the same context must not retry the failed steps.
+        await _context.Database.ExecuteSqlRawAsync("DROP TRIGGER fail_step_insert", ct);
+        await _context.SaveChangesAsync(ct);
+        _context.ChangeTracker.Clear();
+        var stored = Assert.Single(await All());
+        Assert.Single(stored.Steps);
+        Assert.Equal(1, await _context.AssistantTurnSteps.CountAsync(ct));
+    }
+
+    [Fact]
+    public async Task Upsert_AReadWithFewerTracedSteps_KeepsTheMoreCompleteStoredTrace()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await _repository.UpsertAsync("t1", Vendor, [Turn(steps: [Call(0, "model-a", 100, 10), Call(1, "model-b", 200, 20)])], ct);
+        _context.ChangeTracker.Clear();
+
+        var result = await _repository.UpsertAsync("t1", Vendor, [Turn(steps: Call(0, "model-a", 100, 10))], ct);
+
+        Assert.Equal(new TurnUpsertResult(0, 0, 1), result);
+        var stored = Assert.Single(await All());
+        Assert.Equal(2, stored.Steps.Count);
+        Assert.Equal(300, stored.InputTokens);
+    }
+
+    [Fact]
+    public async Task Upsert_AKnownModeModelAndEmail_AreNotReplacedByUnknownOnes()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await _repository.UpsertAsync("t1", Vendor, [Turn(steps: Call(0, "model-a", 1, 1))], ct);
+        _context.ChangeTracker.Clear();
+        var blank = new AssistantTurn
+        {
+            TenantId = "t1", VendorId = Vendor, TraceId = "trace-1", AppId = "app-1", OccurredAt = T0, UserId = "user-1",
+        };
+
+        await _repository.UpsertAsync("t1", Vendor, [blank], ct);
+
+        _context.ChangeTracker.Clear();
+        var stored = Assert.Single(await All());
+        Assert.Equal(TurnSelectionMode.Auto, stored.SelectionMode);
+        Assert.Equal("model-audit", stored.AuditModel);
+        Assert.Equal("a@example.test", stored.UserEmail);
+        Assert.Equal("SUCCEEDED", stored.AnswerState);
+        Assert.True(stored.Traced);
+    }
+
+    [Fact]
+    public async Task Upsert_APromptClearedByPurge_ComesBackWhenTheVendorStillReturnsIt()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await _repository.UpsertAsync("t1", Vendor, [Turn()], ct);
+        await _repository.PurgeAsync("t1", Vendor, null, textOnly: true, ct);
+        _context.ChangeTracker.Clear();
+        Assert.Null(Assert.Single(await All()).PromptText);
+
+        await _repository.UpsertAsync("t1", Vendor, [Turn()], ct);
+
+        _context.ChangeTracker.Clear();
+        Assert.Equal("synthetic prompt alpha", Assert.Single(await All()).PromptText);
+    }
+
+    [Fact]
+    public async Task TheSameTraceIdUnderTwoVendors_IsTwoTurns()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var other = VendorCatalog.ClaudeEnterprise.Id;
+        await _repository.UpsertAsync("t1", Vendor, [Turn(trace: "trace-1")], ct);
+        await _repository.UpsertAsync("t1", other, [Turn(trace: "trace-1", vendor: other)], ct);
+
+        Assert.Single(await _repository.QueryAsync(new TurnQuery("t1", Vendor), ct));
+        Assert.Single(await _repository.QueryAsync(new TurnQuery("t1", other), ct));
+    }
+
+    [Fact]
+    public async Task Upsert_ReadsTheStoredTurnFromTheDatabase_NotJustTheTracker()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await _repository.UpsertAsync("t1", Vendor, [Turn(steps: Call(0, "model-a", 100, 10))], ct);
+
+        // A new context over the same database, as a later run would have.
+        await using var fresh = new MeteristDbContext(new DbContextOptionsBuilder<MeteristDbContext>().UseSqlite(_connection).Options);
+        var repository = new EfTurnRepository(fresh);
+
+        var again = await repository.UpsertAsync("t1", Vendor, [Turn(steps: Call(0, "model-a", 100, 10))], ct);
+        var revised = await repository.UpsertAsync("t1", Vendor, [Turn(steps: Call(0, "model-a", 120, 12))], ct);
+
+        Assert.Equal(new TurnUpsertResult(0, 0, 1), again);
+        Assert.Equal(new TurnUpsertResult(0, 1, 0), revised);
+        fresh.ChangeTracker.Clear();
+        Assert.Equal(120, Assert.Single(await repository.QueryAsync(new TurnQuery("t1", Vendor), ct)).InputTokens);
+    }
+
+    [Fact]
+    public async Task Upsert_RefusesAUserIdThatIsNotLowercase_AnUntracedTurnWithSteps_AndAValueTooLong_WithoutEchoingIt()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var upper = Turn(user: "User-1");
+        var tracedFalseWithSteps = new AssistantTurn
+        {
+            TenantId = "t1", VendorId = Vendor, TraceId = "trace-s", AppId = "app-1", OccurredAt = T0, UserId = "user-1",
+            Traced = false, Steps = [Call(0, "model-a", 1, 1)],
+        };
+        var tooLong = Turn(label: new string('x', 129));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => _repository.UpsertAsync("t1", Vendor, [upper], ct));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => _repository.UpsertAsync("t1", Vendor, [tracedFalseWithSteps], ct));
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => _repository.UpsertAsync("t1", Vendor, [tooLong], ct));
+
+        Assert.DoesNotContain("xxxx", error.Message);
+        Assert.Empty(await All());
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task SetRunLabel_RefusesABlankLabel(string label) =>
+        await Assert.ThrowsAsync<ArgumentException>(
+            () => _repository.SetRunLabelAsync("t1", Vendor, T0, T0.AddDays(1), null, label, TestContext.Current.CancellationToken));
 }

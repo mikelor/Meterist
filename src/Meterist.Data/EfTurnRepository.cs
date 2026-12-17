@@ -12,6 +12,18 @@ public sealed class EfTurnRepository : ITurnRepository
     // SQLite allows many bound parameters, but chunking keeps the IN list well under any limit.
     private const int ChunkSize = 400;
 
+    // The column limits in MeteristDbContext. SQLite ignores them; a server database would not, so they are held here too.
+    private const int MaxTraceId = 128;
+    private const int MaxLogInsertId = 128;
+    private const int MaxSessionId = 256;
+    private const int MaxAppId = 256;
+    private const int MaxUserId = 256;
+    private const int MaxEmail = 320;
+    private const int MaxModel = 128;
+    private const int MaxAnswerState = 64;
+    private const int MaxRunLabel = 128;
+    private const int MaxStepName = 256;
+
     private readonly MeteristDbContext _context;
 
     public EfTurnRepository(MeteristDbContext context)
@@ -30,12 +42,12 @@ public sealed class EfTurnRepository : ITurnRepository
         }
         catch
         {
-            // Several vendors and tenants can share one context in a run: a failed save must not leave its rows tracked for
-            // the next save to retry.
+            // Several vendors and tenants can share one context in a run: a failed save must not leave its rows tracked for the
+            // next save to retry. Every turn and step is detached whatever its state: a change to the steps alone leaves the
+            // turn itself unchanged but its step list already rewritten, and the next save would find those steps through it.
             foreach (var entry in _context.ChangeTracker.Entries().ToList())
             {
-                if (entry.Entity is AssistantTurn or AssistantTurnStep
-                    && entry.State is EntityState.Added or EntityState.Modified or EntityState.Deleted)
+                if (entry.Entity is AssistantTurn or AssistantTurnStep)
                 {
                     entry.State = EntityState.Detached;
                 }
@@ -92,6 +104,7 @@ public sealed class EfTurnRepository : ITurnRepository
         return rows;
     }
 
+    // Goes straight to the database and not through the change tracker, so a row already tracked in this context keeps its old label.
     public async Task<int> SetRunLabelAsync(
         string tenantId,
         Guid vendorId,
@@ -101,6 +114,11 @@ public sealed class EfTurnRepository : ITurnRepository
         string label,
         CancellationToken cancellationToken = default)
     {
+        if (string.IsNullOrWhiteSpace(label) || label.Length > MaxRunLabel)
+        {
+            throw new ArgumentException($"A run label must have something in it and be at most {MaxRunLabel} characters.", nameof(label));
+        }
+
         var turns = _context.AssistantTurns
             .Where(t => t.TenantId == tenantId && t.VendorId == vendorId && t.OccurredAt >= since && t.OccurredAt < until);
 
@@ -168,9 +186,34 @@ public sealed class EfTurnRepository : ITurnRepository
                 throw new InvalidOperationException("A turn has no user id.");
             }
 
+            if (!string.Equals(turn.UserId, turn.UserId.ToLowerInvariant(), StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException("A turn's user id is not lowercase; the source must lowercase it so one person is one id.");
+            }
+
             if (string.IsNullOrWhiteSpace(turn.AppId))
             {
                 throw new InvalidOperationException("A turn has no app id.");
+            }
+
+            if (!turn.Traced && turn.Steps.Count > 0)
+            {
+                throw new InvalidOperationException("A turn that is not traced has steps.");
+            }
+
+            RequireLength(turn.TraceId, MaxTraceId, "trace id");
+            RequireLength(turn.LogInsertId, MaxLogInsertId, "log entry id");
+            RequireLength(turn.SessionId, MaxSessionId, "session id");
+            RequireLength(turn.AppId, MaxAppId, "app id");
+            RequireLength(turn.UserId, MaxUserId, "user id");
+            RequireLength(turn.UserEmail, MaxEmail, "user email");
+            RequireLength(turn.RequestedModel, MaxModel, "requested model");
+            RequireLength(turn.AuditModel, MaxModel, "audit model");
+            RequireLength(turn.AnswerState, MaxAnswerState, "answer state");
+            RequireLength(turn.RunLabel, MaxRunLabel, "run label");
+            foreach (var step in turn.Steps)
+            {
+                RequireLength(step.Name, MaxStepName, "step name");
             }
 
             if (turn.Steps.Select(s => s.Ordinal).Distinct().Count() != turn.Steps.Count || turn.Steps.Any(s => s.Ordinal < 0))
@@ -239,5 +282,14 @@ public sealed class EfTurnRepository : ITurnRepository
         }
 
         return new TurnUpsertResult(inserted, updated, unchanged);
+    }
+
+    // Names the field and the limit, never the value: a value can be a user or a prompt-derived string.
+    private static void RequireLength(string? value, int max, string field)
+    {
+        if (value is not null && value.Length > max)
+        {
+            throw new InvalidOperationException($"A turn's {field} is longer than the {max} characters the table allows.");
+        }
     }
 }

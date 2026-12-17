@@ -15,8 +15,9 @@ public static class TurnMerger
     /// <item>The trace data (start, duration, call count, tokens, steps, <see cref="AssistantTurn.Traced"/>) comes from the
     /// incoming read only when it is traced and has at least as many steps as the stored turn; otherwise the stored trace data stays.
     /// An untraced read never erases a trace; a stored untraced turn is filled in by a later traced read.</item>
-    /// <item>The prompt text is replaced only by non-empty text; null or empty (for example a placeholder that was turned into
+    /// <item>The prompt text is replaced only by text with something in it; null, empty or blank (for example a placeholder that was turned into
     /// null) never erases a stored prompt.</item>
+    /// <item>The time the turn was logged and the user are never replaced.</item>
     /// <item>A known selection mode, model, answer state, user email, session ID, log entry ID or run label is never replaced by
     /// an unknown or empty one.</item>
     /// </list>
@@ -32,7 +33,7 @@ public static class TurnMerger
         var useIncomingTrace = incoming.Traced && (!existing.Traced || incoming.Steps.Count >= existing.Steps.Count);
         var trace = useIncomingTrace ? incoming : existing;
 
-        var incomingHasPrompt = !string.IsNullOrEmpty(incoming.PromptText);
+        var incomingHasPrompt = !string.IsNullOrWhiteSpace(incoming.PromptText);
 
         return new AssistantTurn
         {
@@ -42,8 +43,10 @@ public static class TurnMerger
             LogInsertId = Prefer(incoming.LogInsertId, existing.LogInsertId),
             SessionId = Prefer(incoming.SessionId, existing.SessionId),
             AppId = string.IsNullOrWhiteSpace(incoming.AppId) ? existing.AppId : incoming.AppId,
-            OccurredAt = incoming.OccurredAt,
-            UserId = string.IsNullOrWhiteSpace(incoming.UserId) ? existing.UserId : incoming.UserId,
+            // The time the vendor logged the turn and the person who sent it do not change between reads of the same turn, so the
+            // stored values stay: a vendor that reports the time slightly differently would otherwise make every pull an update.
+            OccurredAt = existing.OccurredAt,
+            UserId = existing.UserId,
             UserEmail = Prefer(incoming.UserEmail, existing.UserEmail),
             SelectionMode = incoming.SelectionMode != TurnSelectionMode.Unknown ? incoming.SelectionMode : existing.SelectionMode,
             RequestedModel = Prefer(incoming.RequestedModel, existing.RequestedModel),

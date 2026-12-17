@@ -30,8 +30,8 @@ public interface ITurnRepository
 {
     /// <summary>
     /// Stores the turns, merging each with what is already stored for its trace ID. A batch with two turns for one trace ID,
-    /// a turn for another tenant or vendor, a blank trace, user or app ID, or repeated step ordinals is rejected before
-    /// anything is staged.
+    /// a turn for another tenant or vendor, a blank trace, user or app ID, a user ID that is not lowercase, an untraced turn
+    /// that has steps, a value longer than its column, or repeated step ordinals is rejected before anything is staged.
     /// </summary>
     Task<TurnUpsertResult> UpsertAsync(
         string tenantId, Guid vendorId, IEnumerable<AssistantTurn> turns, CancellationToken cancellationToken = default);
@@ -58,7 +58,8 @@ public interface ITurnRepository
 
     /// <summary>
     /// Deletes the tenant's turns (and their steps), or with <paramref name="textOnly"/> only clears their stored prompt text,
-    /// optionally only those logged before <paramref name="before"/> (UTC). Returns how many turns were affected.
+    /// optionally only those logged before <paramref name="before"/> (UTC). Returns how many turns were affected. Clearing the text
+    /// is not permanent: a later pull of a turn the vendor can still return puts its prompt back.
     /// </summary>
     Task<int> PurgeAsync(
         string tenantId,

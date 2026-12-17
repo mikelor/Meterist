@@ -78,7 +78,8 @@ public class TurnMergerTests
     [Theory]
     [InlineData(null)]
     [InlineData("")]
-    public void ANullOrEmptyPromptNeverErasesAStoredPrompt(string? incomingText)
+    [InlineData("   ")]
+    public void ANullEmptyOrBlankPromptNeverErasesAStoredPrompt(string? incomingText)
     {
         var stored = Traced(Call(0, "m-a", 100, 10));
         var incoming = Traced(Call(0, "m-a", 100, 10));
@@ -184,5 +185,31 @@ public class TurnMergerTests
         Assert.False(TurnMerger.AreSame(a, differentStep));
         Assert.False(TurnMerger.AreSame(a, fewerSteps));
         Assert.False(TurnMerger.AreSame(a, Untraced()));
+    }
+
+    [Fact]
+    public void TheTimeAndTheUserOfAStoredTurnAreNeverReplaced()
+    {
+        var stored = Traced(Call(0, "m-a", 1, 1));
+        var later = new AssistantTurn
+        {
+            TenantId = "t1", VendorId = Vendor, TraceId = "trace-1", AppId = "app-1", OccurredAt = T0.AddSeconds(3), UserId = "user-2",
+        };
+
+        var merged = TurnMerger.Merge(stored, later);
+
+        Assert.Equal(T0, merged.OccurredAt);
+        Assert.Equal("user-1", merged.UserId);
+    }
+
+    [Fact]
+    public void AReadWithTheSameNumberOfStepsReplacesTheTrace_EvenWithLowerTokens()
+    {
+        // The rule is "at least as many steps": it is a statement about completeness, not about the figures, so a read
+        // with as many steps wins even if its tokens differ.
+        var stored = Traced(Call(0, "m-a", 100, 10));
+        var read = Traced(Call(0, "m-a", 40, 4));
+
+        Assert.Equal(40, TurnMerger.Merge(stored, read).InputTokens);
     }
 }

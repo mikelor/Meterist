@@ -298,7 +298,7 @@ the tables yet** (the Gemini source is later in the epic). **Personal data:** th
 | `LogInsertId` | `TEXT` | Yes | The log entry's own ID, to find the raw entry again (max 128). |
 | `SessionId` | `TEXT` | Yes | The vendor's session ID when the source carries one (max 256). Whether Gemini's audit log does is open (issue #131). |
 | `AppId` | `TEXT` | No | The vendor's app (engine) the turn ran in (max 256). |
-| `OccurredAt` | `TEXT` | No | When the vendor logged the turn, **UTC** (`yyyy-MM-dd HH:mm:ss.fffffff`). Read back as a UTC `DateTime`. |
+| `OccurredAt` | `TEXT` | No | When the vendor logged the turn, **UTC** (`yyyy-MM-dd HH:mm:ss.fffffff`). Read back as a UTC `DateTime`. Never replaced on a re-read. |
 | `StartedAt` | `TEXT` | Yes | When the turn started according to its trace, UTC. Null when there is no trace. |
 | `DurationMs` | `INTEGER` | Yes | |
 | `UserId` | `TEXT` | No | The vendor's stable user id, lowercased (max 256). **Personal data.** |
@@ -335,7 +335,7 @@ serves range reads.
 degrades it. An untraced read never erases a stored trace, a read with fewer steps never replaces more, a null or empty prompt never
 replaces a stored prompt, and a known mode, model, answer state or user email is never replaced by an unknown one. A stored turn is
 never removed because the vendor's logs aged out, so turns outlive the vendor's 30-day retention. Only `turns purge` deletes them,
-or clears just the prompt text.
+or clears just the prompt text. Clearing the text is not permanent while the vendor can still return the prompt: a later pull of that turn stores it again.
 
 **Plain-text storage.** The SQLite file holds the prompt text unencrypted (DPAPI protects only the stored credential), so keep the
 file, its backups and any export of it as carefully as the prompts deserve.
@@ -576,78 +576,43 @@ CREATE TABLE IF NOT EXISTS "UserActivityRecords" (
 );
 CREATE UNIQUE INDEX "IX_UserActivityRecords_TenantId_VendorId_Date_UserId" ON "UserActivityRecords" ("TenantId", "VendorId", "Date", "UserId");
 CREATE TABLE IF NOT EXISTS "AssistantTurns" (
-
     "Id" INTEGER NOT NULL CONSTRAINT "PK_AssistantTurns" PRIMARY KEY AUTOINCREMENT,
-
     "TenantId" TEXT NOT NULL,
-
     "VendorId" TEXT NOT NULL,
-
     "TraceId" TEXT NOT NULL,
-
     "LogInsertId" TEXT NULL,
-
     "SessionId" TEXT NULL,
-
     "AppId" TEXT NOT NULL,
-
     "OccurredAt" TEXT NOT NULL,
-
     "StartedAt" TEXT NULL,
-
     "DurationMs" INTEGER NULL,
-
     "UserId" TEXT NOT NULL,
-
     "UserEmail" TEXT NULL,
-
     "SelectionMode" TEXT NOT NULL,
-
     "RequestedModel" TEXT NULL,
-
     "AuditModel" TEXT NULL,
-
     "AnswerState" TEXT NULL,
-
     "PromptText" TEXT NULL,
-
     "PromptCharCount" INTEGER NOT NULL,
-
     "CallCount" INTEGER NOT NULL,
-
     "InputTokens" INTEGER NOT NULL,
-
     "OutputTokens" INTEGER NOT NULL,
-
     "Traced" INTEGER NOT NULL,
-
     "RunLabel" TEXT NULL
-
 );
 CREATE INDEX "IX_AssistantTurns_TenantId_VendorId_OccurredAt" ON "AssistantTurns" ("TenantId", "VendorId", "OccurredAt");
 CREATE UNIQUE INDEX "IX_AssistantTurns_TenantId_VendorId_TraceId" ON "AssistantTurns" ("TenantId", "VendorId", "TraceId");
 CREATE TABLE IF NOT EXISTS "AssistantTurnSteps" (
-
     "Id" INTEGER NOT NULL CONSTRAINT "PK_AssistantTurnSteps" PRIMARY KEY AUTOINCREMENT,
-
     "Ordinal" INTEGER NOT NULL,
-
     "Kind" TEXT NOT NULL,
-
     "Name" TEXT NOT NULL,
-
     "StartedAt" TEXT NULL,
-
     "DurationMs" INTEGER NULL,
-
     "InputTokens" INTEGER NULL,
-
     "OutputTokens" INTEGER NULL,
-
     "TurnId" INTEGER NOT NULL,
-
     CONSTRAINT "FK_AssistantTurnSteps_AssistantTurns_TurnId" FOREIGN KEY ("TurnId") REFERENCES "AssistantTurns" ("Id") ON DELETE CASCADE
-
 );
 CREATE UNIQUE INDEX "IX_AssistantTurnSteps_TurnId_Ordinal" ON "AssistantTurnSteps" ("TurnId", "Ordinal");
 ```
