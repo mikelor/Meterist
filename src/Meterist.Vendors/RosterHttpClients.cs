@@ -76,6 +76,25 @@ public static class RosterHttpClients
         return services;
     }
 
+    /// <summary>
+    /// The Cloud Logging read of the Gemini Enterprise user-activity log (assistant turns). Its entries hold user identities and,
+    /// when prompt capture is on, prompt text, and its page tokens locate a position in that log, so the factory's request
+    /// logging is removed and requests are marked sensitive; auto-redirect is off because every request carries a bearer token.
+    /// </summary>
+    public static IServiceCollection AddGeminiAuditLogHttpClient(this IServiceCollection services)
+    {
+        services.AddSingleton<GeminiEnterprise.IGeminiAccessTokenProvider, GeminiEnterprise.ServiceAccountAccessTokenProvider>();
+        services
+            .AddHttpClient<GeminiEnterprise.IGeminiAuditLogRepository, GeminiEnterprise.HttpGeminiAuditLogRepository>(client =>
+            {
+                client.BaseAddress = new Uri("https://logging.googleapis.com/");
+            })
+            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
+            .RemoveAllLoggers();
+
+        return services;
+    }
+
     public static IServiceCollection AddClaudeRosterHttpClient(this IServiceCollection services)
     {
         services

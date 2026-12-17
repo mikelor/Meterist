@@ -22,7 +22,7 @@ public class RosterHttpClientsLoggingTests
 {
     private const string Cursor = "user_CURSOR_ID_SECRET";
     private static readonly string[] Secrets =
-        [Cursor, "user_FIRST", "user_SECOND", "first@example.test", "second@example.test", "First Person", "Second Person", "the-admin-key", "after=", "GEMINI_TOKEN_SECRET", "gem1@example.test", "gem2@example.test", "Gem One", "pageToken", "GEMINI_PAGE_TOKEN_x"];
+        [Cursor, "user_FIRST", "user_SECOND", "first@example.test", "second@example.test", "First Person", "Second Person", "the-admin-key", "after=", "GEMINI_TOKEN_SECRET", "gem1@example.test", "gem2@example.test", "Gem One", "pageToken", "GEMINI_PAGE_TOKEN_x", "AUDIT_PROMPT_SENTINEL", "AUDIT_RESPONSE_SENTINEL", "audit1@example.test", "AUDIT_PAGE_TOKEN_x", "entries:list"];
 
     [Fact]
     public async Task TheChatGptRosterClient_WritesNoRequestLogAtAll_AndNothingPersonal()
@@ -117,6 +117,44 @@ public class RosterHttpClientsLoggingTests
         AssertNothingLeaked(logs);
         Assert.DoesNotContain(logs.Lines, l => l.Category.StartsWith("System.Net.Http.HttpClient", StringComparison.Ordinal));
     }
+
+    [Fact]
+    public async Task TheGeminiAuditLogClient_WritesNoRequestLogAtAll_AndNothingPersonalOrFromAPrompt()
+    {
+        // Entries hold user identities and, with capture on, prompts; the page token locates a position in that log.
+        var logs = new CapturingProvider();
+        var handler = new PagedHandler(AuditPage1, AuditPage2);
+        using var provider = Build(
+            logs,
+            services =>
+            {
+                services.AddGeminiAuditLogHttpClient();
+                services.AddSingleton<IGeminiAccessTokenProvider>(new FakeGeminiToken());   // replaces the real one: no Google
+            },
+            handler);
+
+        var result = await provider.GetRequiredService<IGeminiAuditLogRepository>().ListTurnEntriesAsync(
+            new GeminiCredential
+            {
+                ServiceAccountJson = "{}", BillingProjectId = "b", BillingDatasetId = "d", BillingTableId = "t",
+                DiscoveryEngineProjectId = "proj-1", AppId = "app-1", PromptCapture = true,
+            },
+            new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc),
+            new DateTime(2026, 12, 2, 0, 0, 0, DateTimeKind.Utc),
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal([true, true], handler.Marked);
+        Assert.Equal(2, result.Entries.Count);   // both pages were fetched, so the token-carrying request happened too
+        Assert.Contains(result.Entries, e => e.PromptText == "AUDIT_PROMPT_SENTINEL");   // capture really read the prompt, so the check below is not vacuous
+        AssertNothingLeaked(logs);
+        Assert.DoesNotContain(logs.Lines, l => l.Category.StartsWith("System.Net.Http.HttpClient", StringComparison.Ordinal));
+    }
+
+    private const string AuditPage1 =
+        """{ "entries": [ { "insertId": "i1", "timestamp": "2026-12-01T10:00:00Z", "trace": "audit-trace-1", "jsonPayload": { "userIamPrincipal": "audit1@example.test", "request": { "name": "x/engines/app-1/assistants/default_assistant", "query": { "parts": [ { "text": "AUDIT_PROMPT_SENTINEL" } ] } }, "serviceTextReply": "AUDIT_RESPONSE_SENTINEL" } } ], "nextPageToken": "AUDIT_PAGE_TOKEN_x" }""";
+
+    private const string AuditPage2 =
+        """{ "entries": [ { "insertId": "i2", "timestamp": "2026-12-01T11:00:00Z", "trace": "audit-trace-2", "jsonPayload": { "userIamPrincipal": "audit1@example.test", "request": { "name": "x/engines/app-1/assistants/default_assistant", "query": { "parts": [ { "text": "AUDIT_PROMPT_SENTINEL" } ] } }, "serviceTextReply": "AUDIT_RESPONSE_SENTINEL" } } ] }""";
 
     private sealed class FakeGeminiToken : IGeminiAccessTokenProvider
     {
