@@ -182,6 +182,28 @@ share.** Cells a spreadsheet could read as a formula (starting `=`, `+`, `-`, `@
 apostrophe so a prompt cannot run as one: the apostrophe stays visible in Excel and means a prompt that really begins with one of those
 characters (a bullet `- like this`) shows with a leading `'`, so strip it when matching prompts against a benchmark set. The console links are built when the file is written from the project in the tenant's credential; their URL forms are unverified.
 
+**The evaluator report.** `turns report` writes an HTML report for the evaluation team, separate from the client spend report:
+
+```powershell
+dotnet run --project src/Meterist.Cli -- turns report --tenant <your-tenant-id> --run-label "benchmark-session-1" --out artifacts/benchmark-session-1.html
+```
+
+For each turn it shows the UTC time, the user, the mode (Auto or Explicit), the model the log recorded (and the one asked for, on an
+Explicit turn), the **models that ran in order with each call's input and output tokens**, the other steps (tools, connectors, searches),
+the duration, the answer state, the run label, the **prompt text where it was stored**, and links to the raw trace and log entry in Google's
+console; above the table is a summary of how the model was chosen, which model the log recorded, which models actually ran (turns, calls
+and tokens), how often a turn called several models, how often the logged model was not one that ran, and the run labels. It takes the
+same `--since`, `--until`, `--user`, `--run-label`, `--out`, `--force`, `--no-prompts` and `--no-links` options as `turns export` and is
+written the same safe way. The report opens with a banner saying it holds user identities and prompts; keep it out of anything you commit or
+share. Everything in it, a prompt included, is HTML-encoded, and a link is only shown for a Google Cloud console address. It shows no price:
+Gemini Enterprise is billed per seat, and this is evaluation data.
+
+**A Model usage section in the client report (opt-in).** `report generate --include-model-usage` adds a text-free "Model usage" section to
+the standard client report: counts of which models answered each tenant's captured turns in the report period, by selection mode, the
+model the log recorded, and the models that actually ran with their calls and tokens. It never shows a prompt, a person or a price, sits
+outside every spend figure and projection, and does not change the report manifest, so report-to-report comparisons are unaffected. It is
+off by default because the client report goes to the client and evaluation traffic may not belong in it.
+
 **Removing stored turns.** The database holds prompt text in plain form (DPAPI protects only the stored credential), so `turns purge` is how
 you remove it:
 

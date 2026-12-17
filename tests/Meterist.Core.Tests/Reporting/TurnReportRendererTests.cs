@@ -1,0 +1,197 @@
+using Meterist.Core.Models;
+using Meterist.Core.Reporting;
+using Meterist.Core.Vendors;
+
+namespace Meterist.Core.Tests.Reporting;
+
+public class TurnReportRendererTests
+{
+    private const string PromptSentinel = "SENTINEL-PROMPT-DO-NOT-LEAK";
+    private static readonly DateTime T0 = new(2026, 12, 1, 10, 0, 0, DateTimeKind.Utc);
+
+    private static AssistantTurnStep Call(int ordinal, string model, long input, long output) =>
+        new() { Ordinal = ordinal, Kind = TurnStepKind.GenerateContent, Name = model, InputTokens = input, OutputTokens = output };
+
+    private static AssistantTurn Turn(
+        string trace = "trace-1", string? prompt = "synthetic prompt", bool traced = true, string? label = "run-1", int minute = 0,
+        params AssistantTurnStep[] steps) => new()
+    {
+        TenantId = "t1", VendorId = VendorCatalog.GeminiEnterprise.Id, TraceId = trace, AppId = "app-1", OccurredAt = T0.AddMinutes(minute),
+        UserId = "ann@example.test", SelectionMode = TurnSelectionMode.Auto, AuditModel = "model-logged", AnswerState = "SUCCEEDED",
+        RunLabel = label, PromptText = prompt, DurationMs = traced ? 9500 : null, Traced = traced, CallCount = steps.Count(s => s.Kind == TurnStepKind.GenerateContent),
+        InputTokens = steps.Sum(s => s.InputTokens ?? 0), OutputTokens = steps.Sum(s => s.OutputTokens ?? 0), Steps = [.. steps],
+    };
+
+    private static TurnReportData Data(IReadOnlyList<AssistantTurn> turns, bool prompts = true, Func<AssistantTurn, string?>? trace = null, Func<AssistantTurn, string?>? log = null) => new()
+    {
+        TenantId = "t1", VendorName = "Gemini Enterprise", Since = T0, Until = T0.AddDays(1), Turns = turns, GeneratedAt = new DateTime(2026, 12, 2, 8, 0, 0, DateTimeKind.Utc),
+        IncludePrompts = prompts, TraceLink = trace, LogLink = log,
+    };
+
+    [Fact]
+    public void Render_IsAWholeDocument_WithABannerSayingItHoldsPeopleAndPrompts_AndEverythingInUtc()
+    {
+        var html = TurnReportRenderer.Render(Data([Turn(steps: [Call(0, "model-a", 1200, 80)])]));
+
+        Assert.StartsWith("<!DOCTYPE html>", html);
+        Assert.Contains("<meta charset=\"utf-8\">", html);
+        Assert.Contains("This report holds user identities and the prompt text of the turns below.", html);
+        Assert.Contains("Responses are never stored by Meterist", html);
+        Assert.Contains("2026-12-01 10:00 to 2026-12-02 10:00 UTC", html);
+        Assert.Contains("All times are UTC.", html);
+        Assert.EndsWith("</html>\n", html);
+    }
+
+    [Fact]
+    public void Render_ShowsEachTurnWithItsModelChainTokensAndPrompt()
+    {
+        var html = TurnReportRenderer.Render(Data(
+            [Turn(steps: [Call(1, "model-b", 2000, 300), Call(0, "model-a", 1200, 80)])]));
+
+        Assert.Contains("ann@example.test", html);
+        Assert.Contains("model-logged", html);
+        Assert.Contains("model-a <span class=\"muted-dash\">(1,200/80)</span> &rarr; model-b <span class=\"muted-dash\">(2,000/300)</span>", html);   // in step order
+        Assert.Contains("3,200 / 380", html);
+        Assert.Contains(">9.5<", html);
+        Assert.Contains("SUCCEEDED", html);
+        Assert.Contains("run-1", html);
+        Assert.Contains("<div class=\"prompt\">synthetic prompt</div>", html);
+    }
+
+    [Fact]
+    public void Render_AnUntracedTurn_SaysNoTrace_NotZeroTokens()
+    {
+        var html = TurnReportRenderer.Render(Data([Turn(traced: false)]));
+
+        Assert.Contains("no trace", html);
+        Assert.DoesNotContain("0 / 0", html);
+    }
+
+    [Fact]
+    public void Render_OtherStepsAreListedUnderTheChain()
+    {
+        var tool = new AssistantTurnStep { Ordinal = 1, Kind = TurnStepKind.ExecuteTool, Name = "execute_tool lookup" };
+        var html = TurnReportRenderer.Render(Data([Turn(steps: [Call(0, "model-a", 1, 1), tool])]));
+
+        Assert.Contains("<details><summary>1 other step(s)</summary>ExecuteTool: execute_tool lookup</details>", html);
+    }
+
+    [Fact]
+    public void Render_APromptIsHtmlEncoded_SoItCannotInjectMarkupOrScript()
+    {
+        var hostile = "<script>alert('x')</script><img src=x onerror=alert(1)> & \"quotes\"";
+
+        var html = TurnReportRenderer.Render(Data([Turn(prompt: hostile)]));
+
+        Assert.DoesNotContain("<script>alert", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("<img src=x", html, StringComparison.Ordinal);
+        Assert.Contains("&lt;script&gt;alert(&#39;x&#39;)&lt;/script&gt;", html);
+        Assert.Contains("&amp; &quot;quotes&quot;", html);
+    }
+
+    [Fact]
+    public void Render_EveryOtherFieldIsEncodedToo()
+    {
+        var turn = Turn();
+        var hostile = new AssistantTurn
+        {
+            TenantId = turn.TenantId, VendorId = turn.VendorId, TraceId = "t", AppId = "a", OccurredAt = T0, UserId = "<u>x</u>",
+            AuditModel = "<m>", RequestedModel = "<r>", AnswerState = "<s>", RunLabel = "<l>", Traced = true, Steps = [Call(0, "<call>", 1, 1)],
+        };
+        var data = new TurnReportData
+        {
+            TenantId = "<tenant>", VendorName = "<vendor>", Since = T0, Until = T0.AddHours(1), Turns = [hostile], GeneratedAt = T0, FilterDescription = "<filter>",
+        };
+
+        var html = TurnReportRenderer.Render(data);
+
+        foreach (var raw in new[] { "<u>", "<m>", "<r>", "<s>", "<l>", "<call>", "<tenant>", "<vendor>", "<filter>" })
+        {
+            Assert.DoesNotContain(raw, html, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public void Render_WithoutPrompts_ShowsNoPromptTextAnywhere_AndTheBannerDoesNotClaimPrompts()
+    {
+        var html = TurnReportRenderer.Render(Data([Turn(prompt: PromptSentinel)], prompts: false));
+
+        Assert.DoesNotContain(PromptSentinel, html, StringComparison.Ordinal);
+        Assert.Contains("hidden", html);
+        Assert.Contains("This report holds user identities.", html);
+        Assert.DoesNotContain("and the prompt text", html);
+    }
+
+    [Fact]
+    public void Render_ATurnWithNoStoredPrompt_SaysNotStored()
+    {
+        var html = TurnReportRenderer.Render(Data([Turn(prompt: null)]));
+
+        Assert.Contains("not stored", html);
+    }
+
+    [Fact]
+    public void Render_LinksAreRenderedOnlyForGoogleCloudConsoleAddresses()
+    {
+        var turns = new[] { Turn("a"), Turn("b"), Turn("c") };
+
+        string? Trace(AssistantTurn t) => t.TraceId switch
+        {
+            "a" => "https://console.cloud.google.com/traces/explorer;traceId=a?project=p",
+            "b" => "javascript:alert(1)",
+            _ => "https://evil.example/phish",
+        };
+
+        var html = TurnReportRenderer.Render(Data(turns, trace: Trace, log: t => t.TraceId == "a" ? "https://console.cloud.google.com/logs/query;query=x?project=p" : null));
+
+        Assert.Contains("<a href=\"https://console.cloud.google.com/traces/explorer;traceId=a?project=p\" target=\"_blank\" rel=\"noopener noreferrer\">trace</a>", html);
+        Assert.Contains(">log entry</a>", html);
+        Assert.DoesNotContain("javascript:", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("evil.example", html, StringComparison.Ordinal);
+        Assert.Equal(1, html.Split(">trace</a>").Length - 1);
+    }
+
+    [Fact]
+    public void Render_ALinkWithAQuoteInIt_CannotBreakOutOfTheAttribute()
+    {
+        var html = TurnReportRenderer.Render(Data([Turn()], trace: _ => "https://console.cloud.google.com/x\" onmouseover=\"alert(1)"));
+
+        Assert.DoesNotContain("onmouseover", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Render_TheSummaryAndRunLabelsAreShown_AndTurnsAreOldestFirst()
+    {
+        var html = TurnReportRenderer.Render(Data(
+        [
+            Turn("late", label: null, minute: 30, steps: [Call(0, "model-b", 1, 1)]),
+            Turn("early", label: "run-1", minute: 0, steps: [Call(0, "model-a", 1, 1)]),
+        ]));
+
+        Assert.Contains("Which models answered", html);
+        Assert.Contains("Run labels", html);
+        Assert.Contains("<i>no label</i>", html);
+        var turnsSection = html[html.IndexOf("Each prompt and the models that answered it", StringComparison.Ordinal)..];
+        Assert.True(turnsSection.IndexOf("10:00:00", StringComparison.Ordinal) < turnsSection.IndexOf("10:30:00", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Render_NoTurns_SaysSo_AndStillHasTheBanner()
+    {
+        var html = TurnReportRenderer.Render(Data([]));
+
+        Assert.Contains("No turns are stored for this window.", html);
+        Assert.Contains("privacy-banner", html);
+    }
+
+    [Fact]
+    public void Render_TheFilterDescription_IsShownInTheHeader()
+    {
+        var data = new TurnReportData
+        {
+            TenantId = "t1", VendorName = "Gemini Enterprise", Since = T0, Until = T0.AddDays(1), Turns = [], GeneratedAt = T0, FilterDescription = "Run label: run-1",
+        };
+
+        Assert.Contains("Run label: run-1", TurnReportRenderer.Render(data));
+    }
+}

@@ -11,10 +11,23 @@ namespace Meterist.Core.Reporting;
 /// </summary>
 public static class TurnExportFile
 {
-    /// <summary>Writes the turns and returns the full path written and the number of turns.</summary>
+    /// <summary>Writes the turns as CSV and returns the full path written and the number of turns.</summary>
     /// <exception cref="InvalidOperationException">The path is a directory, or the file exists and <paramref name="overwrite"/> is false.</exception>
     /// <exception cref="IOException">The file or its folder could not be written.</exception>
     public static (string FullPath, int Count) Write(string path, bool overwrite, IEnumerable<AssistantTurn> turns, TurnCsvOptions options)
+    {
+        var count = 0;
+        var full = WriteText(path, overwrite, byteOrderMark: true, writer => count = TurnCsvWriter.Write(writer, turns, options));
+        return (full, count);
+    }
+
+    /// <summary>
+    /// Writes a UTF-8 text file the same safe way: to a temporary file, moved into place only when <paramref name="write"/> has finished.
+    /// Returns the full path written.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The path is a directory, or the file exists and <paramref name="overwrite"/> is false.</exception>
+    /// <exception cref="IOException">The file or its folder could not be written.</exception>
+    public static string WriteText(string path, bool overwrite, bool byteOrderMark, Action<TextWriter> write)
     {
         var full = Path.GetFullPath(path);
         if (Directory.Exists(full))
@@ -36,11 +49,10 @@ public static class TurnExportFile
         var temporary = full + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            int count;
             using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-            using (var writer = new StreamWriter(stream, new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: true)))
+            using (var writer = new StreamWriter(stream, new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: byteOrderMark)))
             {
-                count = TurnCsvWriter.Write(writer, turns, options);
+                write(writer);
             }
 
             try
@@ -52,7 +64,7 @@ public static class TurnExportFile
                 throw new InvalidOperationException($"{full} already exists. Use --force to overwrite it or --out for another file.");
             }
 
-            return (full, count);
+            return full;
         }
         catch
         {

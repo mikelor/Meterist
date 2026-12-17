@@ -53,6 +53,17 @@ dotnet run --project src/Meterist.Cli -- report generate --tenant <tenant-id> --
 - A year column is a single partial column until a full calendar year is covered.
 - An unknown value is rejected with a message naming the four choices.
 
+### Model usage (opt-in)
+
+`--include-model-usage` adds a **Model usage** section after the per-user sections: for each tenant with captured Gemini assistant turns
+in the report period (the model-selection evaluation, epic #120), counts of how the model was chosen (Auto or Explicit), which model the
+vendor's log recorded for each turn, and which models actually ran, with their turns, calls and input and output tokens, plus how many
+turns had no trace and how often the logged model was not one that ran. **Counts only:** no prompt, no person, no trace ID and no price
+(Gemini Enterprise is billed per seat, so this is evaluation data, not spend). It is **off by default** because the report goes to the
+client and evaluation traffic may not belong in it, it sits outside every spend figure and projection, and it is built after the
+manifest, so it never changes a report diff. The prompt-level evaluator report is a different report (`turns report`, see the user
+guide), which holds prompts and users and must never be sent to a client.
+
 ### Comparing with the previous report
 
 Each run also writes a **manifest** beside the report: `<report name>.manifest.<UTC timestamp>.json`,

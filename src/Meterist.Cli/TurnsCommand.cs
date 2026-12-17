@@ -302,25 +302,7 @@ internal static class TurnsCommand
                 var turns = await repository.QueryAsync(query, cancellationToken);
 
                 // Links need the project, which is in the tenant's credential and not on the turn.
-                string? project = null;
-                var linksNote = string.Empty;
-                if (!parseResult.GetValue(noLinksOption) && vendor.Id == VendorCatalog.GeminiEnterprise.Id)
-                {
-                    try
-                    {
-                        var credential = await GeminiCredentialLoader.LoadAsync(
-                            scope.ServiceProvider.GetRequiredService<ISecretStore>(), tenantId, cancellationToken);
-                        project = GeminiIdentifiers.IsSafe(credential.DiscoveryEngineProjectId) ? credential.DiscoveryEngineProjectId : null;
-                        if (project is null)
-                        {
-                            linksNote = " The credential has no usable DiscoveryEngineProjectId, so the file has no console links.";
-                        }
-                    }
-                    catch (Exception ex) when (ex is InvalidOperationException or System.Security.Cryptography.CryptographicException or IOException)
-                    {
-                        linksNote = " The credential could not be read, so the file has no console links.";
-                    }
-                }
+                var (project, linksNote) = await ResolveLinkProjectAsync(scope.ServiceProvider, tenantId, vendor, parseResult.GetValue(noLinksOption), cancellationToken);
 
                 var options = new TurnCsvOptions
                 {
@@ -351,6 +333,100 @@ internal static class TurnsCommand
                 // Something unvetted (the database, the file system, a bad --out): only its type is shown, because what it carries is
                 // not known to be free of turn data.
                 AnsiConsole.MarkupLine($"[red]The export failed ({Markup.Escape(ex.GetType().Name)}); nothing more is shown because turn data is sensitive. Check the path and its permissions.[/]");
+                return 1;
+            }
+        });
+
+        // ---- turns report
+        var reportOutOption = new Option<string?>("--out")
+        {
+            Description = "HTML file to write. Default: artifacts/turns-<tenant>-<date and time>.html (artifacts/ is not committed to git, when you run from the repository root).",
+        };
+        var reportCommand = new Command(
+            "report",
+            "Write the evaluator report as an HTML file: for each turn the user, the mode, the model the log recorded, the models that ran with "
+            + "each call's tokens, the prompt text where it was stored, and links to the raw trace and log entry, with a summary by model and mode. "
+            + "A separate report from the client spend report: it holds user identities and prompts, so keep it out of anything you commit or share.");
+        reportCommand.Options.Add(tenantOption);
+        reportCommand.Options.Add(vendorOption);
+        reportCommand.Options.Add(readSinceOption);
+        reportCommand.Options.Add(readUntilOption);
+        reportCommand.Options.Add(readUserOption);
+        reportCommand.Options.Add(readLabelOption);
+        reportCommand.Options.Add(reportOutOption);
+        reportCommand.Options.Add(noPromptsOption);
+        reportCommand.Options.Add(noLinksOption);
+        reportCommand.Options.Add(forceOption);
+
+        reportCommand.SetAction(async (parseResult, cancellationToken) =>
+        {
+            var tenantId = parseResult.GetValue(tenantOption)!;
+            var (vendor, exit) = ResolveVendor(parseResult.GetValue(vendorOption));
+            if (vendor is null)
+            {
+                return exit;
+            }
+
+            using var scope = host.Services.CreateScope();
+            var repository = scope.ServiceProvider.GetRequiredService<ITurnRepository>();
+
+            try
+            {
+                var query = BuildQuery(tenantId, vendor, parseResult, readSinceOption, readUntilOption, readUserOption, readLabelOption);
+                var path = parseResult.GetValue(reportOutOption);
+                if (string.IsNullOrWhiteSpace(path))
+                {
+                    path = Path.Combine("artifacts", $"turns-{SafeFileName(tenantId)}-{DateTime.UtcNow:yyyyMMdd-HHmm}.html");
+                }
+
+                var force = parseResult.GetValue(forceOption);
+                if (File.Exists(path) && !force)
+                {
+                    AnsiConsole.MarkupLine($"[red]{Markup.Escape(Path.GetFullPath(path))} already exists.[/] Use --force to overwrite it or --out for another file.");
+                    return 1;
+                }
+
+                var turns = await repository.QueryAsync(query, cancellationToken);
+                var (project, linksNote) = await ResolveLinkProjectAsync(scope.ServiceProvider, tenantId, vendor, parseResult.GetValue(noLinksOption), cancellationToken);
+                var includePrompts = !parseResult.GetValue(noPromptsOption);
+
+                var filters = new List<string>();
+                if (!string.IsNullOrWhiteSpace(query.UserId)) filters.Add($"User: {query.UserId}");
+                if (!string.IsNullOrWhiteSpace(query.RunLabel)) filters.Add($"Run label: {query.RunLabel}");
+
+                var html = TurnReportRenderer.Render(new TurnReportData
+                {
+                    TenantId = tenantId,
+                    VendorName = vendor.DisplayName,
+                    Since = query.Since!.Value,
+                    Until = query.Until!.Value,
+                    Turns = turns,
+                    GeneratedAt = DateTime.UtcNow,
+                    IncludePrompts = includePrompts,
+                    TraceLink = project is null ? null : t => GeminiConsoleLinks.TraceUrl(project, t.TraceId),
+                    LogLink = project is null ? null : t => GeminiConsoleLinks.LogEntryUrl(project, t.LogInsertId, t.OccurredAt),
+                    FilterDescription = filters.Count == 0 ? null : string.Join("; ", filters),
+                });
+
+                var fullPath = TurnExportFile.WriteText(path, force, byteOrderMark: false, writer => writer.Write(html));
+
+                var withPrompts = includePrompts ? turns.Count(t => !string.IsNullOrEmpty(t.PromptText)) : 0;
+                AnsiConsole.MarkupLine(
+                    $"[bold]Meterist[/] — evaluator report for [yellow]{Markup.Escape(tenantId)}[/] / {Markup.Escape(vendor.DisplayName)}, {turns.Count} turn(s), "
+                    + $"{Utc(query.Since!.Value)} to {Utc(query.Until!.Value)} UTC, written to {Markup.Escape(fullPath)}.");
+                AnsiConsole.MarkupLine(
+                    $"  [yellow]The report holds user identities{(withPrompts > 0 ? $" and the prompt text of {withPrompts} turn(s)" : string.Empty)}: keep it out of "
+                    + $"anything you commit or share.[/]{Markup.Escape(linksNote)}");
+                return 0;
+            }
+            catch (InvalidOperationException ex)
+            {
+                AnsiConsole.MarkupLine($"[red]{Markup.Escape(ex.Message)}[/]");
+                return 1;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                AnsiConsole.MarkupLine($"[red]The report failed ({Markup.Escape(ex.GetType().Name)}); nothing more is shown because turn data is sensitive. Check the path and its permissions.[/]");
                 return 1;
             }
         });
@@ -453,6 +529,7 @@ internal static class TurnsCommand
         turnsCommand.Subcommands.Add(labelCommand);
         turnsCommand.Subcommands.Add(listCommand);
         turnsCommand.Subcommands.Add(exportCommand);
+        turnsCommand.Subcommands.Add(reportCommand);
         turnsCommand.Subcommands.Add(purgeCommand);
         return turnsCommand;
     }
@@ -490,6 +567,29 @@ internal static class TurnsCommand
         foreach (var warning in outcome.Warnings)
         {
             AnsiConsole.MarkupLine($"  [yellow]Warning:[/] {Markup.Escape(warning)}");
+        }
+    }
+
+    // The project the console links need, from the tenant's credential. Null (with a note to show) when links are off, not applicable,
+    // or the credential cannot give one.
+    private static async Task<(string? Project, string Note)> ResolveLinkProjectAsync(
+        IServiceProvider services, string tenantId, VendorIdentity vendor, bool noLinks, CancellationToken cancellationToken)
+    {
+        if (noLinks || vendor.Id != VendorCatalog.GeminiEnterprise.Id)
+        {
+            return (null, string.Empty);
+        }
+
+        try
+        {
+            var credential = await GeminiCredentialLoader.LoadAsync(services.GetRequiredService<ISecretStore>(), tenantId, cancellationToken);
+            return GeminiIdentifiers.IsSafe(credential.DiscoveryEngineProjectId)
+                ? (credential.DiscoveryEngineProjectId, string.Empty)
+                : (null, " The credential has no usable DiscoveryEngineProjectId, so there are no console links.");
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.Security.Cryptography.CryptographicException or IOException)
+        {
+            return (null, " The credential could not be read, so there are no console links.");
         }
     }
 

@@ -42,6 +42,7 @@ public static class ClientBenchmarkReportRenderer
         RenderWeeklySpend(html, data);
         RenderSpendByKind(html, data);
         UserSectionsRenderer.Render(html, data);
+        ModelUsageSectionRenderer.Render(html, data);
         RenderProjections(html, data, totalWeekCount);
         RenderPendingSections(html);
         RenderFootnote(html, data);
