@@ -33,6 +33,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IActivitySummaryRepository, EfActivitySummaryRepository>();
         services.AddScoped<ISpendLimitRepository, EfSpendLimitRepository>();
         services.AddScoped<IUserActivityRepository, EfUserActivityRepository>();
+        services.AddScoped<ITurnRepository, EfTurnRepository>();
         services.AddScoped<IRawExtractionRepository, EfRawExtractionRepository>();
         services.AddScoped<IVendorRateConfigRepository, EfVendorRateConfigRepository>();
 

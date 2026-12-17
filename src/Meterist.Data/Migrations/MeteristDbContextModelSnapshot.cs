@@ -15,7 +15,7 @@ partial class MeteristDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261121192631_AddUserActivityRecords";
+    public override string LastMigrationId => "20261217053518_AddAssistantTurns";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -78,6 +78,146 @@ partial class MeteristDbContextModelSnapshot : ModelSnapshot
                     .IsUnique();
 
                 b.ToTable("ActivitySummaryRecords");
+            });
+
+        modelBuilder.Entity("Meterist.Core.Models.AssistantTurn", b =>
+            {
+                b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("AnswerState")
+                    .HasMaxLength(64)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("AppId")
+                    .IsRequired()
+                    .HasMaxLength(256)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("AuditModel")
+                    .HasMaxLength(128)
+                    .HasColumnType("TEXT");
+
+                b.Property<int>("CallCount")
+                    .HasColumnType("INTEGER");
+
+                b.Property<long?>("DurationMs")
+                    .HasColumnType("INTEGER");
+
+                b.Property<long>("InputTokens")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("LogInsertId")
+                    .HasMaxLength(128)
+                    .HasColumnType("TEXT");
+
+                b.Property<DateTime>("OccurredAt")
+                    .HasColumnType("TEXT");
+
+                b.Property<long>("OutputTokens")
+                    .HasColumnType("INTEGER");
+
+                b.Property<int>("PromptCharCount")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("PromptText")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("RequestedModel")
+                    .HasMaxLength(128)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("RunLabel")
+                    .HasMaxLength(128)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("SelectionMode")
+                    .IsRequired()
+                    .HasMaxLength(16)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("SessionId")
+                    .HasMaxLength(256)
+                    .HasColumnType("TEXT");
+
+                b.Property<DateTime?>("StartedAt")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("TenantId")
+                    .IsRequired()
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("TraceId")
+                    .IsRequired()
+                    .HasMaxLength(128)
+                    .HasColumnType("TEXT");
+
+                b.Property<bool>("Traced")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("UserEmail")
+                    .HasMaxLength(320)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("UserId")
+                    .IsRequired()
+                    .HasMaxLength(256)
+                    .HasColumnType("TEXT");
+
+                b.Property<Guid>("VendorId")
+                    .HasColumnType("TEXT");
+
+                b.HasKey("Id");
+
+                b.HasIndex("TenantId", "VendorId", "OccurredAt");
+
+                b.HasIndex("TenantId", "VendorId", "TraceId")
+                    .IsUnique();
+
+                b.ToTable("AssistantTurns");
+            });
+
+        modelBuilder.Entity("Meterist.Core.Models.AssistantTurnStep", b =>
+            {
+                b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("INTEGER");
+
+                b.Property<long?>("DurationMs")
+                    .HasColumnType("INTEGER");
+
+                b.Property<long?>("InputTokens")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("Kind")
+                    .IsRequired()
+                    .HasMaxLength(32)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasMaxLength(256)
+                    .HasColumnType("TEXT");
+
+                b.Property<int>("Ordinal")
+                    .HasColumnType("INTEGER");
+
+                b.Property<long?>("OutputTokens")
+                    .HasColumnType("INTEGER");
+
+                b.Property<DateTime?>("StartedAt")
+                    .HasColumnType("TEXT");
+
+                b.Property<int>("TurnId")
+                    .HasColumnType("INTEGER");
+
+                b.HasKey("Id");
+
+                b.HasIndex("TurnId", "Ordinal")
+                    .IsUnique();
+
+                b.ToTable("AssistantTurnSteps");
             });
 
         modelBuilder.Entity("Meterist.Core.Models.DailySpendBreakdownRecord", b =>
@@ -499,6 +639,20 @@ partial class MeteristDbContextModelSnapshot : ModelSnapshot
                     .IsUnique();
 
                 b.ToTable("RawDailyExtractionRecords");
+            });
+
+        modelBuilder.Entity("Meterist.Core.Models.AssistantTurnStep", b =>
+            {
+                b.HasOne("Meterist.Core.Models.AssistantTurn", null)
+                    .WithMany("Steps")
+                    .HasForeignKey("TurnId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("Meterist.Core.Models.AssistantTurn", b =>
+            {
+                b.Navigation("Steps");
             });
 #pragma warning restore 612, 618
     }
