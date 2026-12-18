@@ -1,0 +1,349 @@
+using System.Text.Json;
+using Meterist.Core.Models;
+using Meterist.Core.Reporting;
+using Meterist.Core.Vendors;
+
+namespace Meterist.Core.Tests.Reporting;
+
+/// <summary>The dashboard at the top of the evaluator report: what it works out from the turns, how it draws it, and that the page's script only ever sets text.</summary>
+public class TurnDashboardTests
+{
+    private static readonly DateTime T0 = new(2026, 12, 1, 10, 0, 0, DateTimeKind.Utc);
+
+    private static AssistantTurnStep Call(int ordinal, string model, long start, long duration, long input = 100, long output = 10) => new()
+    {
+        Ordinal = ordinal, Kind = TurnStepKind.GenerateContent, Name = model, StartedAt = T0.AddMilliseconds(start), DurationMs = duration, InputTokens = input, OutputTokens = output,
+    };
+
+    private static AssistantTurn Turn(
+        string trace, string? logged, TurnSelectionMode mode = TurnSelectionMode.Auto, int day = 0, string user = "ann@example.test", string? requested = null,
+        long? duration = 5000, string? conversation = null, params AssistantTurnStep[] steps) => new()
+    {
+        TenantId = "t1", VendorId = VendorCatalog.GeminiEnterprise.Id, TraceId = trace, AppId = "app-1", OccurredAt = T0.AddDays(day), StartedAt = steps.Length > 0 ? T0.AddDays(day) : null,
+        UserId = user, SelectionMode = mode, AuditModel = logged, RequestedModel = requested, ConversationId = conversation, Traced = steps.Length > 0, DurationMs = steps.Length > 0 ? duration : null,
+        CallCount = steps.Count(s => s.Kind == TurnStepKind.GenerateContent), InputTokens = steps.Sum(s => s.InputTokens ?? 0), OutputTokens = steps.Sum(s => s.OutputTokens ?? 0), Steps = [.. steps],
+    };
+
+    private static TurnDashboard Build(params AssistantTurn[] turns) => TurnDashboard.Build(turns);
+
+    [Fact]
+    public void RanLabel_IsTheOneModel_SeveralModels_NoModelCall_OrNoTrace()
+    {
+        Assert.Equal("model-a", TurnDashboard.RanLabel(Turn("1", "x", steps: [Call(0, "model-a", 0, 10), Call(1, "model-a", 10, 10)])));
+        Assert.Equal(TurnDashboard.SeveralModels, TurnDashboard.RanLabel(Turn("2", "x", steps: [Call(0, "model-a", 0, 10), Call(1, "model-b", 10, 10)])));
+        Assert.Equal(TurnDashboard.NoModelCall, TurnDashboard.RanLabel(Turn("3", "x", steps: [new AssistantTurnStep { Ordinal = 0, Kind = TurnStepKind.Search, Name = "s" }])));
+        Assert.Equal(TurnDashboard.NoTrace, TurnDashboard.RanLabel(Turn("4", "x")));
+    }
+
+    [Fact]
+    public void Differs_OnlyWhenOneModelRanAndItIsNotTheLoggedOne()
+    {
+        Assert.True(TurnDashboard.Differs(Turn("1", "model-flash", steps: [Call(0, "model-pro", 0, 10)])));
+        Assert.False(TurnDashboard.Differs(Turn("2", "model-pro", steps: [Call(0, "model-pro", 0, 10)])));
+        Assert.False(TurnDashboard.Differs(Turn("3", "model-pro", steps: [Call(0, "model-pro", 0, 10), Call(1, "model-flash", 10, 10)])));   // several: not comparable
+        Assert.False(TurnDashboard.Differs(Turn("4", "model-pro")));                                                                          // no trace
+        Assert.False(TurnDashboard.Differs(Turn("5", null, steps: [Call(0, "model-pro", 0, 10)])));                                          // the log named none
+    }
+
+    [Fact]
+    public void TheHeadlineFigures_AreCountedFromTheTurns()
+    {
+        var d = Build(
+            Turn("1", "model-a", conversation: "c1", duration: 10000, steps: [Call(0, "model-a", 0, 10, 100, 10), Call(1, "model-a", 10, 10, 200, 20)]),
+            Turn("2", "model-a", user: "bob@example.test", conversation: "c1", duration: 20000, steps: [Call(0, "model-b", 0, 10, 50, 5)]),
+            Turn("3", "model-a", mode: TurnSelectionMode.Explicit, conversation: "c2"),
+            Turn("4", null));
+
+        var k = d.Kpis;
+        Assert.Equal((4, 2, 2, 2, 3), (k.Turns, k.Users, k.Conversations, k.Traced, k.AutoTurns));
+        Assert.Equal(1.5, k.AverageCallsPerTurn);
+        Assert.Equal((350L, 35L), (k.InputTokens, k.OutputTokens));
+        Assert.Equal(10.0, k.MedianTurnSeconds);        // nearest rank over 10 s and 20 s
+        Assert.Equal(20.0, k.P95TurnSeconds);
+        Assert.Equal((2, 1), (k.ComparableAutoTurns, k.AutoTurnsThatDiffered));   // turn 4 has no trace, so it is not comparable
+    }
+
+    [Fact]
+    public void AnEmptyWindow_HasNoFigures()
+    {
+        var d = Build();
+
+        Assert.Equal(0, d.Kpis.Turns);
+        Assert.Null(d.Kpis.MedianTurnSeconds);
+        Assert.Null(d.Kpis.AverageCallsPerTurn);
+        Assert.Empty(d.Grids);
+        Assert.Empty(d.Profile);
+        Assert.Empty(d.DayMix);
+    }
+
+    [Fact]
+    public void TheRoutingGrid_CountsLoggedAgainstRan_PerMode_ExplicitByTheModelAskedFor()
+    {
+        var d = Build(
+            Turn("1", "flash", steps: [Call(0, "flash", 0, 1)]),
+            Turn("2", "flash", steps: [Call(0, "pro", 0, 1)]),
+            Turn("3", "flash", steps: [Call(0, "pro", 0, 1)]),
+            Turn("4", "pro", steps: [Call(0, "pro", 0, 1)]),
+            Turn("5", "pro"),
+            Turn("6", "pro", mode: TurnSelectionMode.Explicit, requested: "flash", steps: [Call(0, "flash", 0, 1)]));
+
+        var auto = d.Grids.Single(g => g.Mode == TurnSelectionMode.Auto);
+        Assert.Equal(["flash", "pro"], auto.Rows.OrderBy(r => r).ToList());
+        var cell = (string row, string col) => auto.Counts[auto.Rows.ToList().IndexOf(row)][auto.Columns.ToList().IndexOf(col)];
+        Assert.Equal(1, cell("flash", "flash"));
+        Assert.Equal(2, cell("flash", "pro"));
+        Assert.Equal(1, cell("pro", "pro"));
+        Assert.Equal(1, cell("pro", TurnDashboard.NoTrace));
+        Assert.Equal(5, auto.Turns);
+
+        var explicitGrid = d.Grids.Single(g => g.Mode == TurnSelectionMode.Explicit);
+        Assert.Equal("Model asked for", explicitGrid.RowTitle);
+        Assert.Equal(["flash"], explicitGrid.Rows);
+    }
+
+    [Fact]
+    public void MoreThanEightModels_AreFolded_AndTheNamedOrderIsByTurns()
+    {
+        var turns = new List<AssistantTurn>();
+        for (var m = 0; m < 10; m++)
+        {
+            for (var i = 0; i <= 10 - m; i++)
+            {
+                turns.Add(Turn($"m{m}-{i}", "logged", steps: [Call(0, $"model-{m}", 0, 1)]));
+            }
+        }
+
+        var d = TurnDashboard.Build(turns);
+
+        Assert.Equal(TurnDashboard.MaxNamed, d.NamedModels.Count);
+        Assert.Equal("model-0", d.NamedModels[0]);                     // the most turns gets the first colour
+        Assert.DoesNotContain("model-9", d.MixLabels);
+        Assert.Contains(TurnDashboard.OtherLabel, d.MixLabels);
+        Assert.Equal(turns.Count, d.DayMix.Sum(x => x.Total));         // nothing lost in the fold
+        Assert.Equal(10, d.Profile.Count);                             // the profile still lists every model
+    }
+
+    [Fact]
+    public void TheModelProfile_GivesMedianAndSlowestCallLengthsAndAverageTokensPerCall()
+    {
+        var d = Build(
+            Turn("1", "a", steps: [Call(0, "model-a", 0, 1000, 100, 10), Call(1, "model-a", 1000, 3000, 300, 30)]),
+            Turn("2", "a", steps: [Call(0, "model-a", 0, 2000, 200, 20)]));
+
+        var row = Assert.Single(d.Profile);
+        Assert.Equal((2, 3), (row.Turns, row.Calls));
+        Assert.Equal(2.0, row.MedianCallSeconds);
+        Assert.Equal(3.0, row.P95CallSeconds);
+        Assert.Equal(200.0, row.AverageInputTokens);
+        Assert.Equal(20.0, row.AverageOutputTokens);
+    }
+
+    [Fact]
+    public void TheDayMix_HasOneRowPerUtcDay_OldestFirst_WithCountsByLabel()
+    {
+        var d = Build(
+            Turn("1", "a", day: 2, steps: [Call(0, "model-a", 0, 1)]),
+            Turn("2", "a", day: 0, steps: [Call(0, "model-a", 0, 1)]),
+            Turn("3", "a", day: 0, steps: [Call(0, "model-b", 0, 1)]),
+            Turn("4", "a", day: 0));
+
+        Assert.Equal([T0.Date, T0.Date.AddDays(2)], d.DayMix.Select(x => x.Day.ToDateTime(TimeOnly.MinValue)));
+        Assert.Equal(3, d.DayMix[0].Total);
+        Assert.Equal(1, d.DayMix[0].Counts[TurnDashboard.NoTrace]);
+        Assert.Equal(["model-a", "model-b", TurnDashboard.NoTrace], d.MixLabels);   // models first, then the special labels
+    }
+
+    [Theory]
+    [InlineData(0.5, 2)]
+    [InlineData(0.95, 4)]
+    [InlineData(0.0, 1)]
+    [InlineData(1.0, 4)]
+    public void Percentile_IsNearestRank(double fraction, double expected) =>
+        Assert.Equal(expected, TurnDashboard.Percentile([4, 1, 3, 2], fraction));
+
+    // ---- the dashboard's HTML ----
+
+    private static string Html(params AssistantTurn[] turns) => TurnDashboardRenderer.Render(TurnDashboard.Build(turns));
+
+    [Fact]
+    public void TheDashboard_HasTiles_Grids_AProfile_AndADayChart_WithATableView()
+    {
+        var html = Html(
+            Turn("1", "flash", steps: [Call(0, "pro", 0, 1000)]),
+            Turn("2", "pro", day: 1, steps: [Call(0, "pro", 0, 1000)]));
+
+        Assert.Contains("At a glance", html);
+        Assert.Contains("kpi-card", html);
+        Assert.Contains("class=\"routing\"", html);
+        Assert.Contains("cell-differ", html);
+        Assert.Contains("cell-match", html);
+        Assert.Contains("Each model that ran", html);
+        Assert.Contains("<svg class=\"daymix\"", html);
+        Assert.Contains("Show these numbers as a table", html);
+        Assert.Contains("1 of 2 that ran one model", html);
+        Assert.DoesNotContain("<script", html);
+    }
+
+    [Fact]
+    public void ADayChart_HasOneGroupPerDay_WithATooltipOfCounts_AndTheNamedModelsColour()
+    {
+        var html = Html(
+            Turn("1", "a", day: 0, steps: [Call(0, "model-a", 0, 1)]),
+            Turn("2", "a", day: 0, steps: [Call(0, "model-a", 0, 1)]),
+            Turn("3", "a", day: 1, steps: [Call(0, "model-b", 0, 1)]));
+
+        Assert.Equal(2, CountOf(html, "<g tabindex=\"0\" role=\"img\""));
+        Assert.Contains("<title>2026-12-01: 2 turn(s)\nmodel-a: 2</title>", html);
+        Assert.Contains("fill=\"var(--series-1)\"", html);            // the model with the most turns takes the first colour
+        Assert.Contains("fill=\"var(--series-2)\"", html);
+        Assert.Contains("<span class=\"swatch\" style=\"background:var(--series-1)\"></span>model-a", html);   // and the legend names it
+    }
+
+    [Fact]
+    public void ModelNamesAndLabelsAreHtmlEncoded_EverywhereTheyAppear()
+    {
+        var html = Html(Turn("1", "<img src=x onerror=alert(1)>", steps: [Call(0, "<script>alert(2)</script>", 0, 1)]));
+
+        Assert.DoesNotContain("<script>alert", html);
+        Assert.DoesNotContain("<img src=x", html);
+        Assert.Contains("&lt;script&gt;alert(2)&lt;/script&gt;", html);
+        Assert.Contains("&lt;img src=x onerror=alert(1)&gt;", html);
+    }
+
+    [Fact]
+    public void AGridCellsShade_IsTheShareOfItsRow()
+    {
+        var html = Html(
+            Turn("1", "a", steps: [Call(0, "model-a", 0, 1)]),
+            Turn("2", "a", steps: [Call(0, "model-a", 0, 1)]),
+            Turn("3", "a", steps: [Call(0, "model-a", 0, 1)]),
+            Turn("4", "a", steps: [Call(0, "model-b", 0, 1)]));
+
+        Assert.Contains("--p:0.75", html);
+        Assert.Contains("--p:0.25", html);
+    }
+
+    // ---- the whole report ----
+
+    private static TurnReportData Data(params AssistantTurn[] turns) => new()
+    {
+        TenantId = "t1", VendorName = "Gemini Enterprise", Since = T0, Until = T0.AddDays(2), Turns = turns, GeneratedAt = T0,
+    };
+
+    [Fact]
+    public void TheReport_PutsTheDashboardFirst_ThenTheFilterBar_AndTheTurns()
+    {
+        var html = TurnReportRenderer.Render(Data(Turn("t-1", "model-a", conversation: "c1", steps: [Call(0, "model-a", 0, 1000)])));
+
+        var order = new[] { "id=\"dashboard\"", "Which models answered", "class=\"filter-bar\"", "id=\"turns-root\"", "<script>" }
+            .Select(m => html.IndexOf(m, StringComparison.Ordinal)).ToList();
+        Assert.All(order, i => Assert.True(i >= 0));
+        Assert.Equal(order.OrderBy(i => i), order);
+    }
+
+    [Fact]
+    public void TheFilterBar_ListsTheValuesInTheReport_Encoded()
+    {
+        var html = TurnReportRenderer.Render(Data(
+            Turn("t-1", "model-a", user: "ann@example.test", steps: [Call(0, "model-a", 0, 1)]),
+            Turn("t-2", "model-a", user: "<b>mallory</b>@example.test", steps: [Call(0, "model-b", 0, 1)])));
+
+        Assert.Contains("<option value=\"ann@example.test\">ann@example.test</option>", html);
+        Assert.Contains("<option value=\"&lt;b&gt;mallory&lt;/b&gt;@example.test\">", html);
+        Assert.DoesNotContain("<b>mallory</b>", html);
+        Assert.Contains("<option value=\"model-b\">model-b</option>", html);
+        Assert.Contains("id=\"f-differs\"", html);
+        Assert.Contains("Showing 2 of 2 turns", html);
+    }
+
+    [Fact]
+    public void EachTurn_IsATbodyWithItsFilterAndSortValues_AHiddenTimelineRow_AndAToggle()
+    {
+        var html = TurnReportRenderer.Render(Data(Turn("t-1", "model-flash", duration: 7000, steps: [Call(0, "model-pro", 0, 1000, 500, 5)])));
+
+        Assert.Contains("<tbody class=\"turn\" data-user=\"ann@example.test\" data-model=\"model-pro\" data-mode=\"Auto\"", html);
+        Assert.Contains("data-differs=\"1\"", html);
+        Assert.Contains("data-secs=\"7000\"", html);
+        Assert.Contains("data-in=\"500\"", html);
+        Assert.Contains("<tr class=\"timeline-row\" hidden><td colspan=\"11\"><div class=\"timeline\"></div></td></tr>", html);
+        Assert.Contains("class=\"tl-toggle\" aria-expanded=\"false\"", html);
+        Assert.Contains("<noscript>", html);
+    }
+
+    [Fact]
+    public void TheTimelineData_IsOffsetsFromTheStartOfTheTurn_WithMinusOneForUnknownTiming()
+    {
+        var turn = Turn("t-1", "a", duration: 9000, steps:
+        [
+            new AssistantTurnStep { Ordinal = 0, Kind = TurnStepKind.Search, Name = "search", StartedAt = T0.AddMilliseconds(100), DurationMs = 400 },
+            Call(1, "model-a", 600, 2500, 300, 30),
+            new AssistantTurnStep { Ordinal = 2, Kind = TurnStepKind.ExecuteTool, Name = "tool-without-timing" },
+        ]);
+
+        var (json, total) = TurnReportRenderer.TimelineData(turn);
+        var rows = JsonDocument.Parse(json).RootElement.EnumerateArray().Select(r => r.EnumerateArray().ToList()).ToList();
+
+        Assert.Equal(9000, total);                                                      // the turn's own length wins when it is longer than every step
+        Assert.Equal(["s", "search", "100", "400"], [rows[0][0].GetString()!, rows[0][1].GetString()!, rows[0][2].ToString(), rows[0][3].ToString()]);
+        Assert.Equal(["m", "model-a", "600", "2500", "300", "30"], rows[1].Take(6).Select(e => e.ToString()).ToArray());
+        Assert.Equal(["t", "tool-without-timing", "-1", "-1"], [rows[2][0].GetString()!, rows[2][1].GetString()!, rows[2][2].ToString(), rows[2][3].ToString()]);
+    }
+
+    [Fact]
+    public void TheTimelineData_TotalCoversAStepThatRunsPastTheTurnsOwnLength()
+    {
+        var turn = Turn("t-1", "a", duration: 1000, steps: [Call(0, "model-a", 500, 4000)]);
+
+        Assert.Equal(4500, TurnReportRenderer.TimelineData(turn).TotalMs);
+    }
+
+    [Fact]
+    public void AStepNameWithMarkupOrQuotes_CannotBreakOutOfTheDataAttribute()
+    {
+        var html = TurnReportRenderer.Render(Data(Turn("t-1", "a", steps: [Call(0, "x\" onmouseover=\"alert(1)\"><script>alert(2)</script>", 0, 10)])));
+
+        Assert.DoesNotContain("\" onmouseover=\"alert", html);
+        Assert.DoesNotContain("<script>alert", html);
+        var attribute = html[html.IndexOf("data-steps=\"", StringComparison.Ordinal)..];
+        Assert.StartsWith("data-steps=\"[[", attribute);
+    }
+
+    [Fact]
+    public void AReportWithNoTurns_HasNoDashboard_NoFilterBar_AndNoScript()
+    {
+        var html = TurnReportRenderer.Render(Data());
+
+        Assert.DoesNotContain("id=\"dashboard\"", html);
+        Assert.DoesNotContain("filter-bar\" role", html);
+        Assert.DoesNotContain("<script", html);
+        Assert.Contains("No turns are stored for this window.", html);
+    }
+
+    [Fact]
+    public void TheReportsScript_IsInline_MakesNoNetworkCall_StoresNothing_AndNeverBuildsMarkupFromData()
+    {
+        var script = TurnReportAssets.Script;
+
+        foreach (var forbidden in new[] { "innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function", "fetch(", "XMLHttpRequest", "WebSocket", "sendBeacon", "localStorage", "sessionStorage", "document.cookie", "http://", "https://", "import(" })
+        {
+            Assert.DoesNotContain(forbidden, script);
+        }
+
+        var html = TurnReportRenderer.Render(Data(Turn("t-1", "a", steps: [Call(0, "model-a", 0, 1)])));
+        Assert.DoesNotContain("<script src", html);
+        Assert.DoesNotContain("<link ", html);
+        Assert.Equal(1, CountOf(html, "<script"));
+        Assert.DoesNotContain("src=\"http", html);
+    }
+
+    private static int CountOf(string text, string value)
+    {
+        var count = 0;
+        for (var i = text.IndexOf(value, StringComparison.Ordinal); i >= 0; i = text.IndexOf(value, i + value.Length, StringComparison.Ordinal))
+        {
+            count++;
+        }
+
+        return count;
+    }
+}
