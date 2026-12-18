@@ -114,7 +114,7 @@ public class TurnPullServiceTests
         var outcome = await service.PullAsync("t1", Vendor, T0, T0.AddHours(1), null, false, TestContext.Current.CancellationToken);
 
         Assert.Equal("from the source", outcome.Warnings[0]);
-        Assert.Contains("None of the turns had a trace", outcome.Warnings[1]);
+        Assert.Contains("None of the turns had model-call data", outcome.Warnings[1]);
     }
 
     [Fact]

@@ -53,7 +53,7 @@ internal static class ModelUsageTables
         }
 
         var traced = summary.TurnCount - summary.UntracedTurns;
-        html.Append($"    <p class=\"small-note\">{traced.ToString("N0", Culture)} of {summary.TurnCount.ToString("N0", Culture)} turn(s) had a trace; the other {summary.UntracedTurns.ToString("N0", Culture)} have unknown calls and tokens, which are not counted above. ");
+        html.Append($"    <p class=\"small-note\">{traced.ToString("N0", Culture)} of {summary.TurnCount.ToString("N0", Culture)} turn(s) had model-call data; the other {summary.UntracedTurns.ToString("N0", Culture)} have unknown calls and tokens, which are not counted above. ");
         if (traced > 0)
         {
             html.Append($"{summary.TurnsWithSeveralModels.ToString("N0", Culture)} traced turn(s) called more than one model, and in {summary.LoggedModelNotAmongRan.ToString("N0", Culture)} the model the log recorded was not one that ran. ");

@@ -137,7 +137,7 @@ public class ModelUsageReportTests
     {
         var html = ClientBenchmarkReportRenderer.Render(Report([ModelUsageSummarizer.Summarize("t1", Sample())]));
 
-        Assert.Contains("4 of 6 turn(s) had a trace; the other 2 have unknown calls and tokens", html);
+        Assert.Contains("4 of 6 turn(s) had model-call data; the other 2 have unknown calls and tokens", html);
         Assert.Contains("1 traced turn(s) called more than one model, and in 1 the model the log recorded was not one that ran", html);
     }
 

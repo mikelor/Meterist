@@ -67,7 +67,7 @@ public class TurnReportRendererTests
     {
         var html = TurnReportRenderer.Render(Data([Turn(traced: false)]));
 
-        Assert.Contains("no trace", html);
+        Assert.Contains("no model-call data", html);
         Assert.DoesNotContain("0 / 0", html);
     }
 

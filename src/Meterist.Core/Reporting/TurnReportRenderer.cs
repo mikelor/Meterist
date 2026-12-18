@@ -138,7 +138,7 @@ public static class TurnReportRenderer
     private static void AppendTurns(StringBuilder html, TurnReportData data)
     {
         html.Append("  <section>\n    <div class=\"eyebrow\">The turns</div>\n    <h2>Each prompt and the models that answered it</h2>\n");
-        html.Append("    <p class=\"audit-intro\">Grouped by user, then by day (UTC), oldest first within each day; click a column heading to sort a day, and the arrow at the start of a row to see the turn's timeline. <b>Logged model</b> is what the vendor's audit log recorded for the turn; <b>Models that ran</b> are the model calls in the trace, in order, with each call's input and output tokens. On an Auto turn the two can differ. A turn with no trace shows <i>no trace</i>: its calls and tokens are unknown, not zero.</p>\n");
+        html.Append("    <p class=\"audit-intro\">Grouped by user, then by day (UTC), oldest first within each day; click a column heading to sort a day, and the arrow at the start of a row to see the turn's timeline. <b>Logged model</b> is what the vendor's audit log recorded for the turn; <b>Models that ran</b> are the model calls in the trace, in order, with each call's input and output tokens. On an Auto turn the two can differ. A turn with no model-call data shows <i>no model-call data</i>: the log has the turn (user, mode, model) but Cloud Trace had no trace with a model-call span for it, so its calls and tokens are unknown, not zero.</p>\n");
 
         if (data.Turns.Count == 0)
         {
@@ -333,7 +333,7 @@ public static class TurnReportRenderer
     {
         if (!turn.Traced)
         {
-            return "<span class=\"muted-dash\">no trace</span>";
+            return "<span class=\"muted-dash\">no model-call data</span>";
         }
 
         var calls = turn.Steps.Where(s => s.Kind == TurnStepKind.GenerateContent).OrderBy(s => s.Ordinal).ToList();
