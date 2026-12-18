@@ -18,7 +18,8 @@ namespace Meterist.Vendors.GeminiEnterprise;
 /// been run against a live project.
 /// <para>
 /// <b>Privacy.</b> The response is parsed with <see cref="JsonDocument"/> and only an allowlist of fields is copied out. The
-/// response text (<c>jsonPayload.serviceTextReply</c>) is never read, and there is no property for it. The prompt is read only
+/// response text (<c>jsonPayload.serviceTextReply</c>) is read for one thing, its <b>length</b>, which is kept as a number
+/// (<see cref="AuditTurnEntry.ReplyCharCount"/>); the text itself is dropped at once and there is no property that could hold it. The prompt is read only
 /// when the credential's <c>PromptCapture</c> is on, and is never logged. Every request is marked sensitive, the request logging
 /// of the HTTP client factory is removed, and nothing from a body, a filter or a page token reaches a log line or an error message.
 /// </para>
@@ -230,10 +231,17 @@ public sealed partial class HttpGeminiAuditLogRepository : IGeminiAuditLogReposi
             RequestedModel = NullIfBlank(Str(payload, "response", "modelInfo", "requestedModel")),
             AnswerState = NullIfBlank(Str(payload, "response", "answer", "state")),
             SessionId = session,
+            ReplyCharCount = ReplyLength(payload),
             PromptText = prompt,
             ContentElided = elided,
         };
     }
+
+    // Only the length of the reply is kept; the string is not stored, logged or returned. A reply that is absent or not text has no length.
+    private static int? ReplyLength(JsonElement payload) =>
+        payload.TryGetProperty("serviceTextReply", out var reply) && reply.ValueKind == JsonValueKind.String
+            ? reply.GetString()?.Length
+            : null;
 
     /// <summary>The log's trace field is a bare ID in the spike's entries, though Cloud Logging normally writes <c>projects/p/traces/id</c>; both are accepted.</summary>
     public static string? NormalizeTrace(string? trace)

@@ -9,7 +9,7 @@ to a server-based RDBMS once hosted).
 `20261120160643_AddUserDailyUsageRecords`, `20261120183237_AddDailySpendBreakdownRecords`,
 `20261120193404_AddMemberRosterRecords`, `20261121063137_AddMemberRosterIsScimManaged` and
 `20261121065711_AddActivitySummaryRecords` and `20261121071447_AddSpendLimitRecords`, `20261121165035_AddSpendLimitPriorPeriodSpend` and
-`20261121192631_AddUserActivityRecords`, `20261217053518_AddAssistantTurns` and `20261218025018_AddTurnConversationAndFinishReason`.
+`20261121192631_AddUserActivityRecords`, `20261217053518_AddAssistantTurns` and `20261218025018_AddTurnConversationAndFinishReason` and `20261218051748_AddTurnReplyCharCount`.
 
 This document is generated from the **live database schema**, not from the
 C# model or migration source alone — those can drift from what's actually on
@@ -297,6 +297,7 @@ the tables yet** (the Gemini source is later in the epic). **Personal data:** th
 | `TraceId` | `TEXT` | No | The vendor's trace ID for the turn (max 128). Part of the natural key, and the join to the vendor's raw logs. |
 | `LogInsertId` | `TEXT` | Yes | The log entry's own ID, to find the raw entry again (max 128). |
 | `SessionId` | `TEXT` | Yes | The vendor's session ID when the source carries one (max 256). Whether Gemini's audit log does is open (issue #131). |
+| `ReplyCharCount` | `INTEGER` | Yes | The length in characters of the reply the vendor logged (`serviceTextReply`); **only the length is stored, never the text** (added by `AddTurnReplyCharCount`). Null when the entry carried none. Divided by 4 it estimates the answer's tokens, to compare with the recorded output tokens. |
 | `ConversationId` | `TEXT` | Yes | The `gen_ai.conversation.id` of the turn's model-call spans (max 128, a plain id), the same for every turn of one conversation; null when untraced or not carried (added by `AddTurnConversationAndFinishReason`). |
 | `AppId` | `TEXT` | No | The vendor's app (engine) the turn ran in (max 256). |
 | `OccurredAt` | `TEXT` | No | When the vendor logged the turn, **UTC** (`yyyy-MM-dd HH:mm:ss.fffffff`). Read back as a UTC `DateTime`. Never replaced on a re-read. |
@@ -601,7 +602,7 @@ CREATE TABLE IF NOT EXISTS "AssistantTurns" (
     "OutputTokens" INTEGER NOT NULL,
     "Traced" INTEGER NOT NULL,
     "RunLabel" TEXT NULL
-, "ConversationId" TEXT NULL);
+, "ConversationId" TEXT NULL, "ReplyCharCount" INTEGER NULL);
 CREATE INDEX "IX_AssistantTurns_TenantId_VendorId_OccurredAt" ON "AssistantTurns" ("TenantId", "VendorId", "OccurredAt");
 CREATE UNIQUE INDEX "IX_AssistantTurns_TenantId_VendorId_TraceId" ON "AssistantTurns" ("TenantId", "VendorId", "TraceId");
 CREATE TABLE IF NOT EXISTS "AssistantTurnSteps" (

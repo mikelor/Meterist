@@ -44,15 +44,31 @@ public class EfTurnRepositoryTests : IDisposable
         string? prompt = "synthetic prompt alpha",
         string? label = null,
         Guid? vendor = null,
+        int? reply = null,
         params AssistantTurnStep[] steps) => new()
     {
         TenantId = tenant, VendorId = vendor ?? Vendor, TraceId = trace, AppId = "app-1", OccurredAt = at ?? T0, UserId = user,
         UserEmail = "a@example.test", SelectionMode = TurnSelectionMode.Auto, AuditModel = "model-audit", AnswerState = "SUCCEEDED",
-        LogInsertId = "ins-" + trace, SessionId = "sess-1", PromptText = prompt, PromptCharCount = prompt?.Length ?? 0, RunLabel = label,
+        LogInsertId = "ins-" + trace, SessionId = "sess-1", PromptText = prompt, PromptCharCount = prompt?.Length ?? 0, ReplyCharCount = reply, RunLabel = label,
         Traced = steps.Length > 0, StartedAt = steps.Length > 0 ? T0 : null, DurationMs = steps.Length > 0 ? 900 : null,
         CallCount = steps.Count(s => s.Kind == TurnStepKind.GenerateContent),
         InputTokens = steps.Sum(s => s.InputTokens ?? 0), OutputTokens = steps.Sum(s => s.OutputTokens ?? 0), Steps = [.. steps],
     };
+
+    [Fact]
+    public async Task ReplyCharCount_RoundTrips_IsFilledInByALaterRead_AndNeverErasedByOneWithoutIt()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await _repository.UpsertAsync("t1", Vendor, [Turn(steps: [Call(0, "model-a", 100, 10)])], ct);
+        Assert.Null(Assert.Single(await All()).ReplyCharCount);
+
+        Assert.Equal(new TurnUpsertResult(0, 1, 0), await _repository.UpsertAsync("t1", Vendor, [Turn(reply: 6000, steps: [Call(0, "model-a", 100, 10)])], ct));
+        Assert.Equal(6000, Assert.Single(await All()).ReplyCharCount);
+
+        // A later read that lacks the length (for example the log entry has aged out) leaves the stored one alone.
+        Assert.Equal(new TurnUpsertResult(0, 0, 1), await _repository.UpsertAsync("t1", Vendor, [Turn(steps: [Call(0, "model-a", 100, 10)])], ct));
+        Assert.Equal(6000, Assert.Single(await All()).ReplyCharCount);
+    }
 
     [Fact]
     public async Task ConversationIdAndFinishReason_RoundTrip_AndAReReadThatAddsThemUpdatesTheStoredTurn()

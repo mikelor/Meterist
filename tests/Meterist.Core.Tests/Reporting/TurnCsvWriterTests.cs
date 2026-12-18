@@ -56,7 +56,7 @@ public class TurnCsvWriterTests
         Assert.Equal(["trace-1", "ann@example.test", "Auto", string.Empty, "model-audit", "SUCCEEDED", "run-1", "true", "2", "300", "30", "9000"], row[1..13]);
         Assert.Equal("model-a > model-b", row[13]);                                                            // ordered by step position, model calls only
         Assert.Equal("GenerateContent:model-a | ExecuteTool:execute_tool lookup | GenerateContent:model-b", row[14]);
-        Assert.Equal(["sess-1", string.Empty, string.Empty, "16", "synthetic prompt", "https://x.test/t/trace-1", "https://x.test/l"], row[15..]);   // no conversation id or finish reasons reported
+        Assert.Equal(["sess-1", string.Empty, string.Empty, "16", string.Empty, "synthetic prompt", "https://x.test/t/trace-1", "https://x.test/l"], row[15..]);   // no conversation id, finish reasons or reply length reported   // no conversation id or finish reasons reported
     }
 
     [Fact]

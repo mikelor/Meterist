@@ -78,7 +78,7 @@ public static class TurnReportRenderer
 
         html.Append("  <p class=\"privacy-banner\"><b>This report holds user identities");
         html.Append(data.IncludePrompts ? " and the prompt text of the turns below" : string.Empty);
-        html.Append(".</b> It is personal data for the evaluation team: keep it under the git-ignored <code>artifacts/</code> folder and do not commit or share it. Responses are never stored by Meterist; use the trace and log links, or your own tools, to see them.</p>\n\n");
+        html.Append(".</b> It is personal data for the evaluation team: keep it under the git-ignored <code>artifacts/</code> folder and do not commit or share it. Responses are never stored by Meterist (only their length, to compare with the recorded tokens); use the trace and log links, or your own tools, to see them.</p>\n\n");
 
         if (data.Turns.Count > 0)
         {
@@ -219,6 +219,7 @@ public static class TurnReportRenderer
         html.Append($"      <label>Run<select id=\"f-run\">{Options(runs, "Any run")}</select></label>\n");
         html.Append($"      <label>From (UTC date)<input type=\"date\" id=\"f-from\" min=\"{first}\" max=\"{last}\"></label>\n");
         html.Append($"      <label>To (UTC date)<input type=\"date\" id=\"f-to\" min=\"{first}\" max=\"{last}\"></label>\n");
+        html.Append("      <label class=\"check\"><input type=\"checkbox\" id=\"f-short\"> Only turns whose recorded output is below the reply's size</label>\n");
         html.Append("      <label class=\"check\"><input type=\"checkbox\" id=\"f-differs\"> Only turns whose recorded calls used a different model than the audit log</label>\n");
         html.Append("      <button type=\"button\" id=\"f-clear\">Clear</button>\n");
         html.Append($"      <span class=\"filter-status\" id=\"f-status\" role=\"status\" aria-live=\"polite\">Showing {data.Turns.Count.ToString("N0", Culture)} of {data.Turns.Count.ToString("N0", Culture)} turns</span>\n");
@@ -264,7 +265,7 @@ public static class TurnReportRenderer
         var ran = TurnDashboard.RanLabel(turn);
         html.Append("        <tbody class=\"turn\"")
             .Append($" data-user=\"{Encode(user)}\" data-model=\"{Encode(ran)}\" data-mode=\"{Encode(turn.SelectionMode.ToString())}\" data-state=\"{Encode(turn.AnswerState ?? "-")}\"")
-            .Append($" data-run=\"{Encode(turn.RunLabel ?? string.Empty)}\" data-differs=\"{(TurnDashboard.Differs(turn) ? "1" : "0")}\" data-conv=\"{Encode(turn.ConversationId ?? string.Empty)}\"")
+            .Append($" data-run=\"{Encode(turn.RunLabel ?? string.Empty)}\" data-differs=\"{(TurnDashboard.Differs(turn) ? "1" : "0")}\" data-conv=\"{Encode(turn.ConversationId ?? string.Empty)}\" data-short=\"{(TurnDashboard.RecordedOutputCoversReply(turn) == false ? "1" : "0")}\"")
             .Append($" data-time=\"{new DateTimeOffset(DateTime.SpecifyKind(turn.OccurredAt, DateTimeKind.Utc)).ToUnixTimeMilliseconds().ToString(Culture)}\"")
             .Append($" data-secs=\"{(turn.DurationMs ?? -1).ToString(Culture)}\" data-in=\"{(turn.Traced ? turn.InputTokens : -1).ToString(Culture)}\"")
             .Append($" data-total=\"{totalMs.ToString(Culture)}\" data-steps=\"{Encode(stepsJson)}\">\n");
@@ -277,7 +278,7 @@ public static class TurnReportRenderer
         html.Append($"            <td class=\"logged\">{Encode(turn.AuditModel ?? "-")}{(turn.RequestedModel is { } req ? $"<br><span class=\"muted-dash\">asked for {Encode(req)}</span>" : string.Empty)}</td>\n");
         html.Append($"            <td class=\"chain\">{Chain(turn)}</td>\n");
         html.Append(turn.Traced
-            ? $"            <td class=\"figure tabular\">{turn.InputTokens.ToString("N0", Culture)} / {turn.OutputTokens.ToString("N0", Culture)}</td>\n"
+            ? $"            <td class=\"figure tabular\">{turn.InputTokens.ToString("N0", Culture)} / {turn.OutputTokens.ToString("N0", Culture)}{ReplyLine(turn)}</td>\n"
             : "            <td class=\"figure\">-</td>\n");
         html.Append($"            <td class=\"figure tabular\">{(turn.DurationMs is { } ms ? (ms / 1000.0).ToString("0.0", Culture) : "-")}{ShareLine(turn)}</td>\n");
         html.Append($"            <td>{Encode(turn.AnswerState ?? "-")}</td>\n");
@@ -328,6 +329,18 @@ public static class TurnReportRenderer
         turn.StartedAt is { } started && (turn.OccurredAt - started).TotalSeconds > 2
             ? $"<br><span class=\"muted-dash\" title=\"When the trace says the turn started; the time above is when the audit log wrote it\">started {Encode(started.ToString("HH:mm:ss", Culture))}</span>"
             : string.Empty;
+
+    // The reply's estimated size under the recorded tokens, and a flag when the recorded output is smaller than it: the recorded calls probably did not write the answer.
+    private static string ReplyLine(AssistantTurn turn)
+    {
+        if (turn.ReplyTokenEstimate() is not { } estimate || estimate <= 0)
+        {
+            return string.Empty;
+        }
+
+        var below = TurnDashboard.RecordedOutputCoversReply(turn) == false;
+        return $"<br><span class=\"{(below ? "short" : "muted-dash")}\" title=\"The reply's length divided by 4, an estimate of its tokens, against the output tokens of the recorded calls{(below ? ". The recorded output is smaller, so the recorded calls probably did not write the answer" : string.Empty)}\">reply ≈ {Math.Round(estimate).ToString("N0", Culture)} tok{(below ? " · more than recorded" : string.Empty)}</span>";
+    }
 
     private static string ShareLine(AssistantTurn turn) =>
         TurnDashboard.ModelCallShare(turn) is { } share

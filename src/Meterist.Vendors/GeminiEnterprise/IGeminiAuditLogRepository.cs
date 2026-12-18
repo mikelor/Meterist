@@ -39,6 +39,13 @@ public sealed class AuditTurnEntry
     /// <summary>The session ID, when the entry carries one (read from the answer's resource name; unverified).</summary>
     public string? SessionId { get; init; }
 
+    /// <summary>
+    /// The length in characters of the reply text the entry carries (<c>serviceTextReply</c>), or null when it carries none. <b>Only the length is
+    /// read.</b> The text is never kept, logged, printed or stored; the length stands for how long the answer was, to compare with the output
+    /// tokens of the recorded model calls.
+    /// </summary>
+    public int? ReplyCharCount { get; init; }
+
     /// <summary>The prompt text. Set only when the credential's prompt capture is on and the log holds the text. Never log or print it.</summary>
     public string? PromptText { get; init; }
 

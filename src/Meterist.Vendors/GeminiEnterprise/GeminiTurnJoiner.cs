@@ -191,6 +191,7 @@ public static partial class GeminiTurnJoiner
                 AnswerState = Clamp(entry.AnswerState, MaxAnswerState),
                 PromptText = promptText,
                 PromptCharCount = promptText?.Length ?? 0,
+                ReplyCharCount = entry.ReplyCharCount is { } replyChars and >= 0 ? replyChars : null,
                 CallCount = calls,
                 InputTokens = input,
                 OutputTokens = output,
@@ -284,6 +285,7 @@ public static partial class GeminiTurnJoiner
             .ThenBy(e => e.SessionId, StringComparer.Ordinal)
             .ThenBy(e => e.RequestedModel, StringComparer.Ordinal)
             .ThenBy(e => e.PromptText, StringComparer.Ordinal)
+            .ThenBy(e => e.ReplyCharCount)
             .ToList();
 
         static string? First(IEnumerable<AuditTurnEntry> entries, Func<AuditTurnEntry, string?> field) =>
@@ -302,6 +304,8 @@ public static partial class GeminiTurnJoiner
             RequestedModel = First(ordered, e => e.RequestedModel),
             AnswerState = First(ordered, e => e.AnswerState),
             SessionId = First(ordered, e => e.SessionId),
+            // The longest of the lengths the repeated entries report, so the choice does not depend on the order they arrived in.
+            ReplyCharCount = ordered.Where(e => e.ReplyCharCount is not null).Select(e => e.ReplyCharCount).Max(),
             PromptText = prompt,
             ContentElided = prompt is null && ordered.Any(e => e.ContentElided),
         };

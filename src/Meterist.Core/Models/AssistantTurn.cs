@@ -94,6 +94,13 @@ public sealed class AssistantTurn
     /// <summary>The prompt's length in characters; 0 when the prompt was not read (capture is off) or the log held no text.</summary>
     public int PromptCharCount { get; init; }
 
+    /// <summary>
+    /// The length in characters of the reply the vendor logged for the turn, or null when unknown. <b>Only the length is stored, never the reply.</b> Divided by
+    /// <see cref="AssistantTurnExtensions.CharsPerToken"/> it estimates how many tokens the answer had, to compare with the output tokens of the recorded model
+    /// calls: a turn whose recorded output is well below that estimate probably had its answer written by a call the trace does not record.
+    /// </summary>
+    public int? ReplyCharCount { get; init; }
+
     /// <summary>Model calls in the turn.</summary>
     public int CallCount { get; init; }
 
