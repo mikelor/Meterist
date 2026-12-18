@@ -221,6 +221,7 @@ public static class TurnReportRenderer
         html.Append($"      <label>To (UTC date)<input type=\"date\" id=\"f-to\" min=\"{first}\" max=\"{last}\"></label>\n");
         html.Append("      <label class=\"check\"><input type=\"checkbox\" id=\"f-short\"> Only turns whose recorded output is below the reply's size</label>\n");
         html.Append("      <label class=\"check\"><input type=\"checkbox\" id=\"f-differs\"> Only turns whose recorded calls used a different model than the audit log</label>\n");
+        html.Append("      <label class=\"check\"><input type=\"checkbox\" id=\"f-thin\"> Only thin traces (a single recorded step)</label>\n");
         html.Append("      <button type=\"button\" id=\"f-clear\">Clear</button>\n");
         html.Append($"      <span class=\"filter-status\" id=\"f-status\" role=\"status\" aria-live=\"polite\">Showing {data.Turns.Count.ToString("N0", Culture)} of {data.Turns.Count.ToString("N0", Culture)} turns</span>\n");
         html.Append("    </div>\n");
@@ -265,7 +266,7 @@ public static class TurnReportRenderer
         var ran = TurnDashboard.RanLabel(turn);
         html.Append("        <tbody class=\"turn\"")
             .Append($" data-user=\"{Encode(user)}\" data-model=\"{Encode(ran)}\" data-mode=\"{Encode(turn.SelectionMode.ToString())}\" data-state=\"{Encode(turn.AnswerState ?? "-")}\"")
-            .Append($" data-run=\"{Encode(turn.RunLabel ?? string.Empty)}\" data-differs=\"{(TurnDashboard.Differs(turn) ? "1" : "0")}\" data-conv=\"{Encode(turn.ConversationId ?? string.Empty)}\" data-short=\"{(TurnDashboard.RecordedOutputCoversReply(turn) == false ? "1" : "0")}\"")
+            .Append($" data-run=\"{Encode(turn.RunLabel ?? string.Empty)}\" data-differs=\"{(TurnDashboard.Differs(turn) ? "1" : "0")}\" data-conv=\"{Encode(turn.ConversationId ?? string.Empty)}\" data-short=\"{(TurnDashboard.RecordedOutputCoversReply(turn) == false ? "1" : "0")}\" data-thin=\"{(TurnDashboard.IsThinTrace(turn) ? "1" : "0")}\"")
             .Append($" data-time=\"{new DateTimeOffset(DateTime.SpecifyKind(turn.OccurredAt, DateTimeKind.Utc)).ToUnixTimeMilliseconds().ToString(Culture)}\"")
             .Append($" data-secs=\"{(turn.DurationMs ?? -1).ToString(Culture)}\" data-in=\"{(turn.Traced ? turn.InputTokens : -1).ToString(Culture)}\"")
             .Append($" data-total=\"{totalMs.ToString(Culture)}\" data-steps=\"{Encode(stepsJson)}\">\n");
@@ -361,13 +362,16 @@ public static class TurnReportRenderer
         }
 
         var calls = turn.Steps.Where(s => s.Kind == TurnStepKind.GenerateContent).OrderBy(s => s.Ordinal).ToList();
+        var thin = TurnDashboard.IsThinTrace(turn)
+            ? "<div><span class=\"thin-tag\" title=\"The trace holds a single recorded step, one model call and nothing else, so the call that wrote the answer may not be among the recorded ones\">thin trace</span></div>"
+            : string.Empty;
         var chain = calls.Count == 0
             ? "<span class=\"muted-dash\">no model call</span>"
             // One call to a line, in the order they ran: a long chain makes the cell taller, never wider.
             : string.Concat(calls.Select(s =>
                 "<div class=\"call\">" + Encode(s.Name) + (s.InputTokens is { } i && s.OutputTokens is { } o
                     ? $" <span class=\"muted-dash\">({i.ToString("N0", Culture)}/{o.ToString("N0", Culture)}{Ended(s)})</span>"
-                    : string.Empty) + "</div>"));
+                    : string.Empty) + "</div>")) + thin;
 
         var others = turn.Steps.Where(s => s.Kind != TurnStepKind.GenerateContent).OrderBy(s => s.Ordinal).ToList();
         if (others.Count == 0)

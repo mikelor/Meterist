@@ -19,7 +19,7 @@ public static class TurnDashboardRenderer
         var html = new StringBuilder();
         html.Append("  <section class=\"dashboard\" id=\"dashboard\">\n    <div class=\"eyebrow\">Dashboard</div>\n    <h2>At a glance</h2>\n");
         html.Append("    <p class=\"audit-intro\">All of the turns in this report, whatever the filters below are set to. Counts, durations and token totals: evaluation data, not billing.</p>\n");
-        html.Append("    <p class=\"audit-intro\"><b>Two records of the model.</b> The <b>audit-log model</b> is the model field of the vendor's audit log entry for the turn (the vendor describes it as the model the assistant ran). The <b>recorded calls</b> are the model-call spans Cloud Trace holds for the turn. They are separate records and can disagree. A turn can also spend most of its time outside any recorded call (the share is shown under Seconds), so its recorded calls may not include the call that wrote the answer. Where the audit-log model and the recorded calls disagree, the recorded calls often produced far fewer tokens than the reply is long, which suggests the answer was written by a call the trace does not record and that the audit-log model is the better guide to the answering model; the table below tests this on the turns in this report. It is an estimate, not proof.</p>\n");
+        html.Append("    <p class=\"audit-intro\"><b>Two records of the model.</b> The <b>audit-log model</b> is the model field of the vendor's audit log entry for the turn (the vendor describes it as the model the assistant ran). The <b>recorded calls</b> are the model-call spans Cloud Trace holds for the turn. They are separate records and can disagree. A turn can also spend most of its time outside any recorded call (the share is shown under Seconds), so its recorded calls may not include the call that wrote the answer. Where the two disagree, neither can be taken as the model that wrote the answer: on some turns the recorded calls produced far fewer tokens than the reply is long, so they probably did not write it, and on others they produced plenty. The table below shows how often, for each pair of models, on the turns in this report. A <b>thin trace</b> (one recorded step) may be incomplete and is left out of that table. It is an estimate, not proof.</p>\n");
 
         AppendTiles(html, dashboard.Kpis);
         foreach (var grid in dashboard.Grids)
@@ -44,6 +44,13 @@ public static class TurnDashboardRenderer
             k.ComparableAutoTurns == 0 ? "-" : Percent(k.AutoTurnsThatDiffered, k.ComparableAutoTurns),
             k.ComparableAutoTurns == 0 ? "no comparable Auto turns" : $"{Number(k.AutoTurnsThatDiffered)} of {Number(k.ComparableAutoTurns)} whose calls used one model");
         Tile(html, "With model-call data", Percent(k.Traced, k.Turns), $"{Number(k.Turns - k.Traced)} without (calls and tokens unknown)");
+        if (k.ThinTraces > 0)
+        {
+            Tile(
+                html, "Thin traces", Percent(k.ThinTraces, k.Traced),
+                $"{Number(k.ThinTraces)} of {Number(k.Traced)} turns with model-call data hold a single recorded step; the call that wrote the answer may be missing");
+        }
+
         Tile(html, "Turn time (median)", Seconds(k.MedianTurnSeconds), k.P95TurnSeconds is { } p95 ? $"slowest 5% over {Seconds(p95)}" : "no durations");
         Tile(
             html, "Time inside recorded model calls (median)", k.MedianModelCallShare is { } share ? (share * 100).ToString("0", Culture) + "%" : "-",
@@ -52,7 +59,8 @@ public static class TurnDashboardRenderer
         {
             Tile(
                 html, "Turns whose recorded output is below the reply's size", Percent(k.RecordedBelowReply, k.TurnsWithReplyLength),
-                $"{Number(k.RecordedBelowReply)} of {Number(k.TurnsWithReplyLength)} with a reply length (estimate)");
+                $"{Number(k.RecordedBelowReply)} of {Number(k.TurnsWithReplyLength)} with a reply length (estimate)"
+                + (k.ThinTracesBelowReply > 0 ? $"; {Number(k.ThinTracesBelowReply)} thin trace(s) among them" : string.Empty));
         }
 
         Tile(
@@ -138,8 +146,11 @@ public static class TurnDashboardRenderer
         }
 
         html.Append("        </tbody>\n      </table>\n    </div>\n");
-        html.Append("    <p class=\"small-note\">Auto turns with a reply length whose recorded calls used one model. The reply's size is its length in characters divided by 4, an estimate of its tokens; it is compared with the output tokens of the recorded calls, which also include any thinking and tool-call output. A low share where the two models differ means the recorded calls were too small to have written the answer. Only the reply's length is kept, never its text.</p>\n");
+        html.Append($"    <p class=\"small-note\">Auto turns with a reply length whose recorded calls used one model. The reply's size is its length in characters divided by 4, an estimate of its tokens; it is compared with the output tokens of the recorded calls, which also include any thinking and tool-call output. A low share means the recorded calls were too small to have written the answer. Turns whose answer did not succeed are not counted. Thin traces are left out{ThinLeftOut(dashboard)}. Only the reply's length is kept, never its text.</p>\n");
     }
+
+    private static string ThinLeftOut(TurnDashboard dashboard) =>
+        dashboard.ThinTraceTurnsLeftOut > 0 ? $" ({Number(dashboard.ThinTraceTurnsLeftOut)} turn(s) here)" : string.Empty;
 
     private static void AppendProfile(StringBuilder html, TurnDashboard dashboard)
     {

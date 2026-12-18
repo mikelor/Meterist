@@ -17,13 +17,16 @@ public class TurnReplyLengthTests
         Ordinal = ordinal, Kind = TurnStepKind.GenerateContent, Name = model, StartedAt = T0, DurationMs = 1000, InputTokens = 100, OutputTokens = output,
     };
 
-    // reply: the reply's length in characters (4 characters are about one token); output: the output tokens of its one recorded call.
+    // reply: the reply's length in characters (4 characters are about one token); output: the output tokens of its one recorded call. By default the trace also holds a
+    // search step (a turn with two steps, so not a thin trace); thin: true leaves the one model call alone. state: the vendor's answer state; null is a failed turn.
     private static AssistantTurn Turn(
-        string trace, string logged, string ran, int? reply, long output = 500, TurnSelectionMode mode = TurnSelectionMode.Auto, bool traced = true) => new()
+        string trace, string logged, string ran, int? reply, long output = 500, TurnSelectionMode mode = TurnSelectionMode.Auto, bool traced = true, bool thin = false,
+        string? state = "SUCCEEDED") => new()
     {
         TenantId = "t1", VendorId = VendorCatalog.GeminiEnterprise.Id, TraceId = trace, AppId = "app-1", OccurredAt = T0, StartedAt = traced ? T0 : null, UserId = "ann@example.test",
-        SelectionMode = mode, AuditModel = logged, ReplyCharCount = reply, Traced = traced, DurationMs = traced ? 10000 : null, CallCount = traced ? 1 : 0,
-        InputTokens = traced ? 100 : 0, OutputTokens = traced ? output : 0, Steps = traced ? [Call(0, ran, output)] : [],
+        SelectionMode = mode, AuditModel = logged, AnswerState = state, ReplyCharCount = reply, Traced = traced, DurationMs = traced ? 10000 : null, CallCount = traced ? 1 : 0,
+        InputTokens = traced ? 100 : 0, OutputTokens = traced ? output : 0,
+        Steps = !traced ? [] : thin ? [Call(0, ran, output)] : [Call(0, ran, output), new AssistantTurnStep { Ordinal = 1, Kind = TurnStepKind.Search, Name = "search" }],
     };
 
     [Fact]
@@ -43,6 +46,90 @@ public class TurnReplyLengthTests
         Assert.Null(TurnDashboard.RecordedOutputCoversReply(Turn("4", "a", "a", reply: null)));                   // no reply length
         Assert.Null(TurnDashboard.RecordedOutputCoversReply(Turn("5", "a", "a", reply: 0)));                       // an empty reply says nothing
         Assert.Null(TurnDashboard.RecordedOutputCoversReply(Turn("6", "a", "a", reply: 4000, traced: false)));    // no recorded calls at all
+    }
+
+    [Fact]
+    public void ATurnWhoseAnswerDidNotSucceed_IsLeftOutOfTheIndicator_WhateverItsReplyLength()
+    {
+        Assert.Null(TurnDashboard.RecordedOutputCoversReply(Turn("1", "a", "a", reply: 4000, output: 500, state: null)));          // a failed turn carries no answer state
+        Assert.Null(TurnDashboard.RecordedOutputCoversReply(Turn("2", "a", "a", reply: 4000, output: 500, state: "FAILED")));
+        Assert.False(TurnDashboard.RecordedOutputCoversReply(Turn("3", "a", "a", reply: 4000, output: 500, state: "succeeded")));   // the vendor's casing does not matter
+
+        var d = TurnDashboard.Build(
+        [
+            Turn("4", "a", "a", 4000, 500, state: null),
+            Turn("5", "a", "b", 4000, 500, state: null),
+            Turn("6", "a", "a", 4000, 500),
+        ]);
+
+        Assert.Equal((1, 1), (d.Kpis.TurnsWithReplyLength, d.Kpis.RecordedBelowReply));
+        Assert.Equal(1, Assert.Single(d.ReplyCoverage).Turns);
+
+        var html = TurnReportRenderer.Render(Data(Turn("7", "a", "b", 4000, 500, state: null)));
+        Assert.Contains("data-short=\"0\"", html);
+        Assert.DoesNotContain("more than recorded", html);
+    }
+
+    [Fact]
+    public void IsThinTrace_IsTrueOnlyForATraceWithOneStepThatIsAModelCall()
+    {
+        Assert.True(TurnDashboard.IsThinTrace(Turn("1", "a", "a", 4000, thin: true)));
+        Assert.False(TurnDashboard.IsThinTrace(Turn("2", "a", "a", 4000)));                                   // a model call and a search
+        Assert.False(TurnDashboard.IsThinTrace(Turn("3", "a", "a", 4000, traced: false)));                    // no trace is not a thin one
+        var twoCalls = Turn("4", "a", "a", 4000, thin: true);
+        twoCalls.Steps.Add(Call(1, "a", 100));
+        Assert.False(TurnDashboard.IsThinTrace(twoCalls));
+        var searchOnly = Turn("5", "a", "a", 4000);
+        searchOnly.Steps.RemoveAt(0);
+        Assert.False(TurnDashboard.IsThinTrace(searchOnly));                                                   // one step, but not a model call
+    }
+
+    [Fact]
+    public void TheCoverageTable_LeavesThinTracesOut_ButTheHeadlineStillCountsThem_AndSaysHowManyThereAre()
+    {
+        var d = TurnDashboard.Build(
+        [
+            Turn("1", "flash", "pro", 8000, 600, thin: true),      // thin, below
+            Turn("2", "flash", "pro", 8000, 600, thin: true),      // thin, below
+            Turn("3", "flash", "pro", 8000, 6000, thin: true),     // thin, covers
+            Turn("4", "flash", "pro", 8000, 600),                  // a full trace, below
+            Turn("5", "flash", "flash", 2000, 800),                // a full trace, covers
+        ]);
+
+        Assert.Equal(2, d.ReplyCoverage.Count);
+        Assert.Equal(1, d.ReplyCoverage.Single(r => r.RecordedModel == "pro").Turns);     // only the full trace
+        Assert.Equal(3, d.ThinTraceTurnsLeftOut);
+        Assert.Equal((5, 3, 3), (d.Kpis.TurnsWithReplyLength, d.Kpis.ThinTraces, d.Kpis.RecordedBelowReply));
+        Assert.Equal(2, d.Kpis.ThinTracesBelowReply);
+    }
+
+    [Fact]
+    public void TheReport_FlagsAThinTrace_OffersAFilterForThem_AndShowsTheTile()
+    {
+        var html = TurnReportRenderer.Render(Data(Turn("1", "flash", "pro", 8000, 600, thin: true), Turn("2", "flash", "pro", 8000, 600)));
+
+        Assert.Contains("data-thin=\"1\"", html);
+        Assert.Contains("data-thin=\"0\"", html);
+        Assert.Equal(1, System.Text.RegularExpressions.Regex.Matches(html, "<span class=\"thin-tag\"").Count);
+        Assert.Contains(">thin trace</span>", html);
+        Assert.Contains("<div class=\"kpi-label\">Thin traces</div>", html);
+        Assert.Contains("1 of 2 turns with model-call data hold a single recorded step", html);
+        Assert.Contains("2 of 2 with a reply length (estimate); 1 thin trace(s) among them", html);
+        Assert.Contains("<input type=\"checkbox\" id=\"f-thin\"> Only thin traces (a single recorded step)", html);
+        Assert.Contains("(!thinOnly.checked || d.thin === '1')", TurnReportAssets.Script);
+        Assert.Contains("thinOnly.checked = false;", TurnReportAssets.Script);
+        Assert.Contains("Thin traces are left out (1 turn(s) here).", html);
+    }
+
+    [Fact]
+    public void WithNoThinTrace_TheReportHasNoThinTile_AndTheCoverageNoteNamesNoCount()
+    {
+        var html = TurnReportRenderer.Render(Data(Turn("1", "flash", "pro", 8000, 600)));
+
+        Assert.DoesNotContain("<div class=\"kpi-label\">Thin traces</div>", html);
+        Assert.DoesNotContain("<span class=\"thin-tag\"", html);
+        Assert.Contains("Thin traces are left out. ", html);
+        Assert.Contains("Turns whose answer did not succeed are not counted.", html);
     }
 
     [Fact]

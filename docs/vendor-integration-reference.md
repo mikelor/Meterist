@@ -1022,10 +1022,26 @@ fields (no user, prompt or reply), and Cloud Monitoring's request counts by `mod
   characters divided by 4 and compared with the output tokens of the recorded calls: where the audit-log model and the traced model agreed, the recorded output was at least the
   reply's estimated size in 81% (flash), 86% (one model) and 100% (another) of turns; where the audit log said `gemini-3.5-flash` and the one recorded model was different, only 16%
   of 69 turns, with a median recorded output of about half the reply's size, and those turns also spent about a third of their time in recorded calls against about three quarters.
-Consistent with the answer being written by a call the trace does not record, probably the model the audit log names (Google's page says `model_info.model` is
-"the model that the assistant ran for the turn"), and with the recorded argon-type call being an earlier step; **an estimate on one tenant, not proof**. A
-controlled test (the same prompt in Explicit mode on the audit-log model, against an Auto turn) would firm it up. Meterist therefore keeps the reply's **length** (never the text) and
-shows, per turn and per model pair, whether the recorded output is below the reply's estimated size.
+On this tenant that is consistent with the answer being written by a call the trace does not record, possibly the model the audit log names (Google's page says
+`model_info.model` is "the model that the assistant ran for the turn"); **an estimate on one tenant, not proof**, and the next block shows a second tenant does not
+settle it. A controlled test (the same prompt in Explicit mode on the audit-log model, against an Auto turn) would still help. Meterist therefore keeps the reply's
+**length** (never the text) and shows, per turn and per model pair, whether the recorded output is below the reply's estimated size.
+
+**Evidence from a second tenant (far more turns than the first, 30 days, 2026-12-18).** The same two extracts were read, the audit entries one UTC day at a time so no read is
+cut off by a limit, and joined to the stored turns by trace id.
+- *Monitoring again gives nothing on the answering model* (`gemini-2.5-pro` or `gemini-2.5-flash` for every Auto turn), and its error requests again matched the entries
+  with no `modelInfo`. The audit entries were identical in shape on every Auto turn: no field beyond `model` and `modelSelectionMode` in `modelInfo`, `agentInfo` of only
+  `coreAssistant: true`, one data source, an empty `agentsSpec`. Nothing in the entry says how the model was chosen.
+- *Most turns where the two records disagreed came from one group of accounts whose traces held a single recorded step* (one `generate_content` span and no other
+  step), in a few days of bursty traffic; other accounts on the same days had no such trace. In those single-step traces the recorded output was below the reply's size
+  far more often than in traces with two or more steps, and the share of single-step traces rose with load. After that burst nearly every turn named the same model in both
+  records, which says little because the audit log named mostly one model in that period.
+- *Which model pairs had too little recorded output was mixed.* For two flash models the audit log named one and the recorded call the other, the recorded output was
+  mostly too small in one direction and mostly enough in the other, and turns the audit log attributed to an image model had plenty of recorded output. So on turns where
+  the two records disagree, **neither can be taken as the model that wrote the answer.**
+- On the first tenant none of the turns had a single-step trace, so its disagreements are not explained by thin traces.
+Meterist marks a single-step trace as a **thin trace**, gives it a tile and a filter, and leaves it out of the table of recorded output against reply size. A turn whose
+answer did not succeed is left out of the reply-length indicator altogether.
 
 **What the audit entry's model field is (checked by hand on one turn, 2026-12-18).** The `StreamAssist` entry's `response` holds `agentInfo`
 (on the checked turn only `coreAssistant: true`, so no specialized-agent handoff), `answer`, `assistToken`, `dataSourceInfo` and `modelInfo`; the request holds

@@ -174,7 +174,9 @@ later fills it in. `turns pull` is separate from `extract` and is not part of th
 it adds that a turn handed to a specialized agent does not report that agent's model). The **recorded calls** are the model-call spans in Cloud
 Trace, one per call. They can disagree, and nothing established so far says which one names the model that wrote a given answer: on one test
 tenant the audit log most often said `gemini-3.5-flash` while the one recorded call (a few seconds out of a turn of over a minute, with a few dozen
-output tokens) ran another model, and the audit log named the same model as the recorded calls whenever it named one of the others.
+output tokens) ran another model, and the audit log named the same model as the recorded calls whenever it named one of the others. On a second test
+tenant the two agreed on nearly every ordinary turn and disagreed mostly on traces with a single recorded step, and which model pairs had too little recorded
+output to have written the reply was mixed. So **where the two records disagree, treat neither as the model that wrote the answer.**
 That is why the reports say "audit-log model" and "models in recorded calls", show under Seconds the share of the turn that lies inside the recorded
 calls, and show under the time when the trace says the turn started (the audit log's own time is when the turn finished).
 
@@ -184,7 +186,12 @@ compares with the output tokens of the recorded model calls: a turn whose record
 call the trace does not record. The dashboard shows the share of such turns, a table by audit-log model and recorded model (how often the recorded output is at least the
 reply's size, and the median ratio), and each row shows `reply ≈ N tok` with "more than recorded" when it is below; the filter bar can show only those turns, and the CSV
 has a `reply_chars` column. It is an estimate (thinking and tool-call output also count in the recorded tokens), best read as a comparison between groups. Turns pulled
-before this was added have no reply length until you pull them again (inside Google's 30 days).
+before this was added have no reply length until you pull them again (inside Google's 30 days). Turns whose answer did not succeed (a failed turn has no answer state) are
+not counted.
+
+**Thin traces.** A trace that holds a single recorded step, one model call and nothing else, is marked "thin trace" in its row, has its own dashboard tile and a filter
+checkbox, and is **left out of the table** of recorded output against reply size (the headline tile still counts it and says how many of the turns it counts are thin).
+Its recorded calls may not include the call that wrote the answer. It is a hint about the trace, not proof: a turn that made one call can be complete.
 
 **Looking at the stored turns.** `turns list` shows them in a table (when, who, the mode, the model the log recorded, the models that
 actually ran, calls, tokens, seconds, run label); it **never shows a prompt**. `turns export` writes a CSV for evaluators:

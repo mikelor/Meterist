@@ -83,6 +83,7 @@ public static class TurnReportAssets
         .tl-bar { position: absolute; top: 2px; height: 14px; min-width: 2px; border-radius: 0 4px 4px 0; overflow: hidden; }
         .tl-note { position: absolute; top: 0; line-height: 18px; font-size: 11.5px; color: var(--text-dim); white-space: nowrap; }
         .short { color: var(--accent-ink); }
+        .thin-tag { display: inline-block; margin-top: 2px; padding: 0 5px; border: 1px solid var(--line-strong); border-radius: 3px; font-size: 11.5px; color: var(--text-dim); white-space: nowrap; }
         .tl-note-in { display: block; padding: 0 6px; line-height: 14px; font-size: 11px; color: #fff; white-space: nowrap; }
         .tl-axis .tl-track { height: 16px; border-left: none; }
         .tl-tick { position: absolute; top: 0; font-size: 11px; color: var(--text-dim); transform: translateX(-50%); white-space: nowrap; }
@@ -118,6 +119,7 @@ public static class TurnReportAssets
           };
           var differs = document.getElementById('f-differs');
           var shortOnly = document.getElementById('f-short');
+          var thinOnly = document.getElementById('f-thin');
           var fromDay = document.getElementById('f-from');
           var toDay = document.getElementById('f-to');
           var status = document.getElementById('f-status');
@@ -130,7 +132,7 @@ public static class TurnReportAssets
             // The dates are UTC calendar days, both ends included: a turn is kept if its time falls from the start of the first day up to the end of the last.
             var lo = dayStart(fromDay.value), hi = dayStart(toDay.value);
             hi = hi === null ? null : hi + 86400000;
-            var active = text !== '' || differs.checked || shortOnly.checked || lo !== null || hi !== null;
+            var active = text !== '' || differs.checked || shortOnly.checked || thinOnly.checked || lo !== null || hi !== null;
             Object.keys(selects).forEach(function (k) {
               want[k] = selects[k].value;
               if (want[k] !== '') { active = true; }
@@ -146,6 +148,7 @@ public static class TurnReportAssets
                        (want.run === '' || d.run === want.run) &&
                        (!differs.checked || d.differs === '1') &&
                        (!shortOnly.checked || d.short === '1') &&
+                       (!thinOnly.checked || d.thin === '1') &&
                        (lo === null || Number(d.time) >= lo) &&
                        (hi === null || Number(d.time) < hi);
               if (ok && text !== '') {
@@ -229,6 +232,7 @@ public static class TurnReportAssets
           Object.keys(selects).forEach(function (k) { selects[k].addEventListener('change', apply); });
           differs.addEventListener('change', apply);
           shortOnly.addEventListener('change', apply);
+          thinOnly.addEventListener('change', apply);
           fromDay.addEventListener('change', apply);
           toDay.addEventListener('change', apply);
           clear.addEventListener('click', function () {
@@ -236,6 +240,7 @@ public static class TurnReportAssets
             Object.keys(selects).forEach(function (k) { selects[k].value = ''; });
             differs.checked = false;
             shortOnly.checked = false;
+            thinOnly.checked = false;
             fromDay.value = '';
             toDay.value = '';
             apply();

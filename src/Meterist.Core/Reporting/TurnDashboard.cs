@@ -18,11 +18,13 @@ public sealed record DashboardKpis(
     int AutoTurnsThatDiffered,
     double? MedianModelCallShare,
     int TurnsWithReplyLength,
-    int RecordedBelowReply);
+    int RecordedBelowReply,
+    int ThinTraces,
+    int ThinTracesBelowReply);
 
 /// <summary>
-/// For Auto turns that have a reply length and whose recorded calls used one model: how often the recorded calls' output tokens were at least the
-/// reply's estimated size, by the model the audit log named and the model in the recorded calls. A low share where the two differ says the recorded
+/// For Auto turns that succeeded, have a reply length, are not thin traces and whose recorded calls used one model: how often the recorded calls' output
+/// tokens were at least the reply's estimated size, by the model the audit log named and the model in the recorded calls. A low share says the recorded
 /// calls were too small to have written the answer.
 /// </summary>
 public sealed record ReplyCoverageRow(string AuditModel, string RecordedModel, int Turns, double CoveredShare, double MedianRatio)
@@ -93,6 +95,9 @@ public sealed class TurnDashboard
     /// <summary>The reply-length comparison by audit-log model and recorded model, most turns first; empty when no turn has a reply length.</summary>
     public required IReadOnlyList<ReplyCoverageRow> ReplyCoverage { get; init; }
 
+    /// <summary>How many turns the reply-length table would have counted had they not been thin traces; they are left out of it.</summary>
+    public required int ThinTraceTurnsLeftOut { get; init; }
+
     /// <summary>The model that ran for a turn: its one model, <see cref="SeveralModels"/>, <see cref="NoModelCall"/> or <see cref="NoTrace"/>.</summary>
     public static string RanLabel(AssistantTurn turn)
     {
@@ -110,14 +115,29 @@ public sealed class TurnDashboard
     }
 
     /// <summary>
+    /// True when the vendor logged the turn's answer as succeeded. A turn that did not succeed (a failed one carries no answer state at all) has no answer to
+    /// compare with, so the reply-length indicator leaves it out.
+    /// </summary>
+    public static bool Succeeded(AssistantTurn turn) => string.Equals(turn.AnswerState, "SUCCEEDED", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// True when the turn's trace holds exactly one recorded step and it is a model call: no second call, connector, tool or search. Such a trace may be
+    /// incomplete, so the call that wrote the answer may not be among the recorded ones. In live checks these were rare outside one burst of automated
+    /// traffic, and there the recorded output was far more often below the reply's size than on turns with two or more steps. It is a hint about the
+    /// trace, not proof that anything is missing: a one-call turn can be complete.
+    /// </summary>
+    public static bool IsThinTrace(AssistantTurn turn) =>
+        turn.Traced && turn.Steps.Count == 1 && turn.Steps[0].Kind == TurnStepKind.GenerateContent;
+
+    /// <summary>
     /// Whether the recorded calls' output tokens are at least the reply's estimated size: true when they are, false when they are smaller (so the recorded
-    /// calls probably did not write the answer), and null when it cannot be told (no trace or model call, or no reply length). A rough comparison: the
-    /// reply's tokens are estimated from its length (see <see cref="AssistantTurnExtensions.CharsPerToken"/>), and thinking and tool-call output also count
-    /// in the recorded tokens.
+    /// calls probably did not write the answer), and null when it cannot be told (the answer did not succeed, no trace or model call, or no reply length). A
+    /// rough comparison: the reply's tokens are estimated from its length (see <see cref="AssistantTurnExtensions.CharsPerToken"/>), and thinking and
+    /// tool-call output also count in the recorded tokens.
     /// </summary>
     public static bool? RecordedOutputCoversReply(AssistantTurn turn)
     {
-        if (!turn.Traced || turn.ReplyCharCount is not > 0 || !turn.Steps.Any(s => s.Kind == TurnStepKind.GenerateContent))
+        if (!Succeeded(turn) || !turn.Traced || turn.ReplyCharCount is not > 0 || !turn.Steps.Any(s => s.Kind == TurnStepKind.GenerateContent))
         {
             return null;
         }
@@ -190,7 +210,9 @@ public sealed class TurnDashboard
             AutoTurnsThatDiffered: comparable.Count(Differs),
             MedianModelCallShare: Percentile(turns.Select(ModelCallShare).Where(s => s is not null).Select(s => s!.Value).ToList(), 0.5),
             TurnsWithReplyLength: turns.Count(t => RecordedOutputCoversReply(t) is not null),
-            RecordedBelowReply: turns.Count(t => RecordedOutputCoversReply(t) == false));
+            RecordedBelowReply: turns.Count(t => RecordedOutputCoversReply(t) == false),
+            ThinTraces: turns.Count(IsThinTrace),
+            ThinTracesBelowReply: turns.Count(t => IsThinTrace(t) && RecordedOutputCoversReply(t) == false));
 
         var grids = new List<RoutingGrid>();
         foreach (var mode in new[] { TurnSelectionMode.Auto, TurnSelectionMode.Explicit })
@@ -252,8 +274,11 @@ public sealed class TurnDashboard
             .ToList();
         var mixLabels = Order(mix.SelectMany(d => d.Counts.Keys).Distinct(StringComparer.Ordinal), named);
 
+        // A thin trace is not counted in the table: its recorded calls may not include the one that wrote the answer, which is what the table asks.
+        bool InCoverage(AssistantTurn t) =>
+            RecordedOutputCoversReply(t) is not null && RanLabel(t) is not (NoTrace or NoModelCall or SeveralModels) && !string.IsNullOrWhiteSpace(t.AuditModel);
         var coverage = auto
-            .Where(t => RecordedOutputCoversReply(t) is not null && RanLabel(t) is not (NoTrace or NoModelCall or SeveralModels) && !string.IsNullOrWhiteSpace(t.AuditModel))
+            .Where(t => InCoverage(t) && !IsThinTrace(t))
             .GroupBy(t => (Audit: t.AuditModel!, Recorded: RanLabel(t)))
             .Select(g => new ReplyCoverageRow(
                 g.Key.Audit,
@@ -270,6 +295,7 @@ public sealed class TurnDashboard
         return new TurnDashboard
         {
             Kpis = kpis, Grids = grids, Profile = profile, DayMix = mix, MixLabels = mixLabels, NamedModels = named.Take(MaxNamed).ToList(), ReplyCoverage = coverage,
+            ThinTraceTurnsLeftOut = auto.Count(t => InCoverage(t) && IsThinTrace(t)),
         };
     }
 
