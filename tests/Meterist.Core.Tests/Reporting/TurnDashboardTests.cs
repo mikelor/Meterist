@@ -441,7 +441,8 @@ public class TurnDashboardTests
         Assert.Contains("Time inside recorded model calls (median)", html);
         Assert.Contains("<div class=\"kpi-value tabular\">60%</div>", html);
         Assert.Contains("Two records of the model.", html);
-        Assert.Contains("the audit-log model is the better guide to the answering model", html);
+        Assert.Contains("neither can be taken as the model that wrote the answer", html);
+        Assert.DoesNotContain("better guide", html);
         Assert.Contains("It is an estimate, not proof.", html);
     }
 
