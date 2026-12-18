@@ -52,6 +52,8 @@ public static class TurnReportRenderer
         .chain { white-space: nowrap; }
         td, th { vertical-align: top; }
         details summary { cursor: pointer; color: #555; }
+        details.user-group { margin: 1.25rem 0; border-top: 1px solid #ccc; padding-top: 0.5rem; }
+        details.user-group > summary { font-size: 1.05em; color: inherit; }
         """;
 
     public static string Render(TurnReportData data)
@@ -126,10 +128,15 @@ public static class TurnReportRenderer
         html.Append("        </tbody>\n      </table>\n    </div>\n");
     }
 
+    /// <summary>With more turns than this the per-user groups start collapsed, so a large report opens quickly; the index links to each user.</summary>
+    private const int OpenGroupsUpTo = 500;
+
+    private const string UnknownUser = "(unknown)";
+
     private static void AppendTurns(StringBuilder html, TurnReportData data)
     {
         html.Append("  <section>\n    <div class=\"eyebrow\">The turns</div>\n    <h2>Each prompt and the models that answered it</h2>\n");
-        html.Append("    <p class=\"audit-intro\">Oldest first. <b>Logged model</b> is what the vendor's audit log recorded for the turn; <b>Models that ran</b> are the model calls in the trace, in order, with each call's input and output tokens. On an Auto turn the two can differ. A turn with no trace shows <i>no trace</i>: its calls and tokens are unknown, not zero.</p>\n");
+        html.Append("    <p class=\"audit-intro\">Grouped by user, then by day (UTC), oldest first within each day. <b>Logged model</b> is what the vendor's audit log recorded for the turn; <b>Models that ran</b> are the model calls in the trace, in order, with each call's input and output tokens. On an Auto turn the two can differ. A turn with no trace shows <i>no trace</i>: its calls and tokens are unknown, not zero.</p>\n");
 
         if (data.Turns.Count == 0)
         {
@@ -137,27 +144,82 @@ public static class TurnReportRenderer
             return;
         }
 
-        html.Append("    <div class=\"table-scroll\">\n      <table>\n        <thead>\n          <tr>\n            <th>Time (UTC)</th>\n            <th>User</th>\n            <th>Mode</th>\n            <th>Logged model</th>\n            <th>Models that ran</th>\n            <th class=\"figure\">Tokens in / out</th>\n            <th class=\"figure\">Seconds</th>\n            <th>State</th>\n            <th>Run</th>\n            <th>Prompt</th>\n            <th>Raw records</th>\n          </tr>\n        </thead>\n        <tbody>\n");
-        foreach (var turn in data.Turns.OrderBy(t => t.OccurredAt).ThenBy(t => t.TraceId, StringComparer.Ordinal))
+        if (data.IncludePrompts && data.Turns.All(t => string.IsNullOrEmpty(t.PromptText)))
         {
-            html.Append("          <tr>\n");
-            html.Append($"            <td class=\"tabular\">{Encode(turn.OccurredAt.ToString("yyyy-MM-dd HH:mm:ss", Culture))}</td>\n");
-            html.Append($"            <td>{Encode(turn.UserId)}</td>\n");
-            html.Append($"            <td>{Encode(turn.SelectionMode.ToString())}</td>\n");
-            html.Append($"            <td>{Encode(turn.AuditModel ?? "-")}{(turn.RequestedModel is { } req ? $"<br><span class=\"muted-dash\">asked for {Encode(req)}</span>" : string.Empty)}</td>\n");
-            html.Append($"            <td class=\"chain\">{Chain(turn)}</td>\n");
-            html.Append(turn.Traced
-                ? $"            <td class=\"figure tabular\">{turn.InputTokens.ToString("N0", Culture)} / {turn.OutputTokens.ToString("N0", Culture)}</td>\n"
-                : "            <td class=\"figure\">-</td>\n");
-            html.Append($"            <td class=\"figure tabular\">{(turn.DurationMs is { } ms ? (ms / 1000.0).ToString("0.0", Culture) : "-")}</td>\n");
-            html.Append($"            <td>{Encode(turn.AnswerState ?? "-")}</td>\n");
-            html.Append($"            <td>{Encode(turn.RunLabel ?? string.Empty)}</td>\n");
-            html.Append("            <td>").Append(PromptCell(turn, data.IncludePrompts)).Append("</td>\n");
-            html.Append("            <td>").Append(Links(turn, data)).Append("</td>\n");
-            html.Append("          </tr>\n");
+            html.Append("    <p class=\"small-note\">No prompt text is stored for any of these turns. Prompts are kept only when the tenant's credential has <code>PromptCapture</code> on at the time of the pull (test tenants only); pull the window again after turning it on to fill them in.</p>\n");
         }
 
-        html.Append("        </tbody>\n      </table>\n    </div>\n  </section>\n\n");
+        var users = data.Turns
+            .GroupBy(t => string.IsNullOrWhiteSpace(t.UserId) ? UnknownUser : t.UserId, StringComparer.OrdinalIgnoreCase)
+            .OrderBy(g => g.Key == UnknownUser ? 1 : 0)
+            .ThenBy(g => g.Key, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        AppendUserIndex(html, users);
+
+        var open = data.Turns.Count <= OpenGroupsUpTo ? " open" : string.Empty;
+        for (var i = 0; i < users.Count; i++)
+        {
+            var turns = users[i].ToList();
+            var days = turns
+                .GroupBy(t => DateOnly.FromDateTime(t.OccurredAt))
+                .OrderBy(g => g.Key)
+                .ToList();
+
+            html.Append($"    <details class=\"user-group\" id=\"user-{(i + 1).ToString(Culture)}\"{open}>\n");
+            html.Append($"      <summary><b>{Encode(users[i].Key)}</b> &mdash; {turns.Count.ToString("N0", Culture)} turn(s) on {days.Count.ToString("N0", Culture)} day(s)</summary>\n");
+
+            foreach (var day in days)
+            {
+                var dayTurns = day.OrderBy(t => t.OccurredAt).ThenBy(t => t.TraceId, StringComparer.Ordinal).ToList();
+                html.Append($"      <h4 class=\"vendor-subhead\">{Encode(day.Key.ToString("yyyy-MM-dd", Culture))} &mdash; {dayTurns.Count.ToString("N0", Culture)} turn(s)</h4>\n");
+                html.Append("      <div class=\"table-scroll\">\n        <table>\n          <thead>\n            <tr>\n              <th>Time (UTC)</th>\n              <th>Mode</th>\n              <th>Logged model</th>\n              <th>Models that ran</th>\n              <th class=\"figure\">Tokens in / out</th>\n              <th class=\"figure\">Seconds</th>\n              <th>State</th>\n              <th>Run</th>\n              <th>Prompt</th>\n              <th>Raw records</th>\n            </tr>\n          </thead>\n          <tbody>\n");
+                foreach (var turn in dayTurns)
+                {
+                    AppendTurnRow(html, turn, data);
+                }
+
+                html.Append("          </tbody>\n        </table>\n      </div>\n");
+            }
+
+            html.Append("    </details>\n");
+        }
+
+        html.Append("  </section>\n\n");
+    }
+
+    private static void AppendUserIndex(StringBuilder html, IReadOnlyList<IGrouping<string, AssistantTurn>> users)
+    {
+        html.Append("    <h4 class=\"vendor-subhead\">Users</h4>\n    <div class=\"table-scroll\">\n      <table>\n        <thead>\n          <tr><th>User</th><th class=\"figure\">Turns</th><th class=\"figure\">Days</th><th>First (UTC)</th><th>Last (UTC)</th></tr>\n        </thead>\n        <tbody>\n");
+        for (var i = 0; i < users.Count; i++)
+        {
+            var turns = users[i];
+            html.Append(
+                $"          <tr><th scope=\"row\"><a href=\"#user-{(i + 1).ToString(Culture)}\">{Encode(users[i].Key)}</a></th>"
+                + $"<td class=\"figure tabular\">{turns.Count().ToString("N0", Culture)}</td>"
+                + $"<td class=\"figure tabular\">{turns.Select(t => DateOnly.FromDateTime(t.OccurredAt)).Distinct().Count().ToString("N0", Culture)}</td>"
+                + $"<td>{Utc(turns.Min(t => t.OccurredAt))}</td><td>{Utc(turns.Max(t => t.OccurredAt))}</td></tr>\n");
+        }
+
+        html.Append("        </tbody>\n      </table>\n    </div>\n");
+    }
+
+    private static void AppendTurnRow(StringBuilder html, AssistantTurn turn, TurnReportData data)
+    {
+        html.Append("            <tr>\n");
+        html.Append($"              <td class=\"tabular\">{Encode(turn.OccurredAt.ToString("HH:mm:ss", Culture))}</td>\n");
+        html.Append($"              <td>{Encode(turn.SelectionMode.ToString())}</td>\n");
+        html.Append($"              <td>{Encode(turn.AuditModel ?? "-")}{(turn.RequestedModel is { } req ? $"<br><span class=\"muted-dash\">asked for {Encode(req)}</span>" : string.Empty)}</td>\n");
+        html.Append($"              <td class=\"chain\">{Chain(turn)}</td>\n");
+        html.Append(turn.Traced
+            ? $"              <td class=\"figure tabular\">{turn.InputTokens.ToString("N0", Culture)} / {turn.OutputTokens.ToString("N0", Culture)}</td>\n"
+            : "              <td class=\"figure\">-</td>\n");
+        html.Append($"              <td class=\"figure tabular\">{(turn.DurationMs is { } ms ? (ms / 1000.0).ToString("0.0", Culture) : "-")}</td>\n");
+        html.Append($"              <td>{Encode(turn.AnswerState ?? "-")}</td>\n");
+        html.Append($"              <td>{Encode(turn.RunLabel ?? string.Empty)}</td>\n");
+        html.Append("              <td>").Append(PromptCell(turn, data.IncludePrompts)).Append("</td>\n");
+        html.Append("              <td>").Append(Links(turn, data)).Append("</td>\n");
+        html.Append("            </tr>\n");
     }
 
     private static string Chain(AssistantTurn turn)
