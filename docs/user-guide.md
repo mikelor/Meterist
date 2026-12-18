@@ -169,6 +169,15 @@ trace is stored with its calls and tokens unknown, which usually means the trace
 later fills it in. `turns pull` is separate from `extract` and is not part of the daily run. The turn clients (issues #123 and #124) will refuse a project, location or app id with anything but letters, digits and
 `_ . : -` before building a request, as the licence roster already does for its ids.
 
+**Two records of the model (read this before drawing conclusions).** Meterist keeps two separate records of which model a turn used. The
+**audit-log model** is the model field of the vendor's audit log entry (Google describes it as "the model that the assistant ran for the turn";
+it adds that a turn handed to a specialized agent does not report that agent's model). The **recorded calls** are the model-call spans in Cloud
+Trace, one per call. They can disagree, and nothing established so far says which one names the model that wrote a given answer: on one test
+tenant the audit log most often said `gemini-3.5-flash` while the one recorded call (a few seconds out of a turn of over a minute, with a few dozen
+output tokens) ran another model, and the audit log named the same model as the recorded calls whenever it named one of the others.
+That is why the reports say "audit-log model" and "models in recorded calls", show under Seconds the share of the turn that lies inside the recorded
+calls, and show under the time when the trace says the turn started (the audit log's own time is when the turn finished).
+
 **Looking at the stored turns.** `turns list` shows them in a table (when, who, the mode, the model the log recorded, the models that
 actually ran, calls, tokens, seconds, run label); it **never shows a prompt**. `turns export` writes a CSV for evaluators:
 
@@ -197,12 +206,12 @@ dotnet run --project src/Meterist.Cli -- turns report --tenant <your-tenant-id> 
 ```
 
 The report opens with a **dashboard** that covers every turn in the file (the filters below do not change it): tiles for the turn count, how many
-were Auto, how many Auto turns ran a different model than the log recorded, how many had a trace, the median and slowest 5% turn time and the
-calls per turn; a **grid of the model the log recorded (rows) against the model that ran (columns)** for Auto turns, and of the model asked for
-against the model that ran for Explicit turns (the shade is the share of the row; same model, a different model, and not comparable are
+were Auto, how many Auto turns had recorded calls on a different model than the audit log named, how many had model-call data, the median share of a turn's time that lies inside its recorded model calls, the median and slowest 5% turn time and the
+calls per turn; a **grid of the audit-log model (rows) against the model in the recorded calls (columns)** for Auto turns, and of the model asked for
+against the model in the recorded calls for Explicit turns (the shade is the share of the row; same model, a different model, and not comparable are
 three different colours); a **profile of each model** (turns, calls, median and slowest 5% call length, average input and output tokens per call);
-and a **column chart of turns per day by the model that ran**, with a table view of the same numbers. Above the turns is a **filter bar**
-(search over the prompt, model, user and run; user, model that ran, mode, state and run; and "only turns that ran a different model than logged")
+and a **column chart of turns per day by the model in the recorded calls**, with a table view of the same numbers. Above the turns is a **filter bar**
+(search over the prompt, model, user and run; user, model in recorded calls, mode, state and run; and "only turns whose recorded calls used a different model than the audit log")
 and a **From and To date range** (UTC calendar days, both included, limited to the days the report covers) that shows how many turns match and opens the groups that have matches; the **Users table, each user's heading and each day's heading follow the filters**, so a user with no matching turn leaves the table and the counts, first and last times are those of the matching turns, and each day's table can be sorted by time, tokens or seconds. The arrow at
 the start of each turn opens its **timeline**: a bar for each step (model calls, tools, connectors, searches) from when it started, relative to the
 start of the turn, with its length and, for a model call, its tokens and how it ended. The filters, sorting and timelines use a small script that

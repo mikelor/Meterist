@@ -287,9 +287,13 @@ public static class TurnReportAssets
             try { steps = JSON.parse(tb.dataset.steps || '[]'); } catch (err) { steps = []; }
             var total = Number(tb.dataset.total) || 1;
 
+            var inCalls = 0;
+            steps.forEach(function (s) { if (s[0] === 'm' && s[3] >= 0) { inCalls += s[3]; } });
+            var turnMs = Number(tb.dataset.secs);
+            var coverage = turnMs > 0 ? ' Recorded model calls cover ' + Math.min(100, Math.round(inCalls / turnMs * 100)) + '% of the turn (' + (inCalls / 1000).toFixed(1) + ' s of ' + (turnMs / 1000).toFixed(1) + ' s); the rest is time inside no recorded model call.' : '';
             host.appendChild(el('div', 'tl-head',
-              'Turn ' + (Number(tb.dataset.secs) >= 0 ? (Number(tb.dataset.secs) / 1000).toFixed(1) + ' s' : '(length unknown)') +
-              ' \u00B7 ' + steps.length + ' step(s). Bars start where the step started, relative to the start of the turn.'));
+              'Turn ' + (turnMs >= 0 ? (turnMs / 1000).toFixed(1) + ' s' : '(length unknown)') +
+              ' \u00B7 ' + steps.length + ' step(s). Bars start where the step started, relative to the start of the turn.' + coverage));
 
             var legend = el('div', 'tl-legend');
             Object.keys(KIND).forEach(function (k) {

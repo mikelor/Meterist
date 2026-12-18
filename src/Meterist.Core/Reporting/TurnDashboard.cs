@@ -15,7 +15,8 @@ public sealed record DashboardKpis(
     long InputTokens,
     long OutputTokens,
     int ComparableAutoTurns,
-    int AutoTurnsThatDiffered);
+    int AutoTurnsThatDiffered,
+    double? MedianModelCallShare);
 
 /// <summary>
 /// One selection mode's grid of the model the log recorded (rows) against the model that ran (columns). The cell for a row and a column is
@@ -94,6 +95,24 @@ public sealed class TurnDashboard
     }
 
     /// <summary>
+    /// The share of the turn's length (0 to 1) that lies inside its recorded model calls, or null when it has no trace or no length. A turn whose
+    /// recorded calls cover only a small share spent most of its time outside any model call the trace recorded, so the models in those calls
+    /// may not include whatever wrote the answer. Calls that overlap are counted once each, so the share is capped at 1.
+    /// </summary>
+    public static double? ModelCallShare(AssistantTurn turn)
+    {
+        if (!turn.Traced || turn.DurationMs is not { } total || total <= 0)
+        {
+            return null;
+        }
+
+        var inCalls = turn.Steps
+            .Where(s => s.Kind == TurnStepKind.GenerateContent && s.DurationMs is >= 0)
+            .Sum(s => s.DurationMs!.Value);
+        return Math.Min(1.0, (double)inCalls / total);
+    }
+
+    /// <summary>
     /// True when the turn ran exactly one model, the log named a model, and they are not the same one. A turn that ran several models or none, or
     /// whose log named none, is not comparable and is never counted as differing.
     /// </summary>
@@ -137,7 +156,8 @@ public sealed class TurnDashboard
             InputTokens: traced.Sum(t => t.InputTokens),
             OutputTokens: traced.Sum(t => t.OutputTokens),
             ComparableAutoTurns: comparable.Count,
-            AutoTurnsThatDiffered: comparable.Count(Differs));
+            AutoTurnsThatDiffered: comparable.Count(Differs),
+            MedianModelCallShare: Percentile(turns.Select(ModelCallShare).Where(s => s is not null).Select(s => s!.Value).ToList(), 0.5));
 
         var grids = new List<RoutingGrid>();
         foreach (var mode in new[] { TurnSelectionMode.Auto, TurnSelectionMode.Explicit })
@@ -164,7 +184,7 @@ public sealed class TurnDashboard
 
             grids.Add(new RoutingGrid(
                 mode,
-                mode == TurnSelectionMode.Auto ? "Model the log recorded" : "Model asked for",
+                mode == TurnSelectionMode.Auto ? "Audit-log model" : "Model asked for",
                 rows,
                 columns,
                 rows.Select(r => (IReadOnlyList<int>)columns.Select(c => cells.GetValueOrDefault((r, c))).ToList()).ToList(),

@@ -196,7 +196,7 @@ internal static class TurnsCommand
         };
         var listCommand = new Command(
             "list",
-            "Show stored turns in a table: when, who, the mode, the model the log recorded, the models that actually ran, calls, tokens and "
+            "Show stored turns in a table: when (the audit log's time, when the turn finished), who, the mode, the audit-log model, the models in the recorded calls, calls, tokens and "
             + "time. Never shows a prompt: use turns export for those.");
         listCommand.Options.Add(tenantOption);
         listCommand.Options.Add(vendorOption);
@@ -347,7 +347,7 @@ internal static class TurnsCommand
         };
         var reportCommand = new Command(
             "report",
-            "Write the evaluator report as an HTML file: for each turn the user, the mode, the model the log recorded, the models that ran with "
+            "Write the evaluator report as an HTML file: for each turn the user, the mode, the audit-log model, the models in the recorded calls with "
             + "each call's tokens, the prompt text where it was stored, and links to the raw trace and log entry, with a summary by model and mode. "
             + "A separate report from the client spend report: it holds user identities and prompts, so keep it out of anything you commit or share.");
         reportCommand.Options.Add(tenantOption);
@@ -621,8 +621,8 @@ internal static class TurnsCommand
             .AddColumn("Time (UTC)")
             .AddColumn("User")
             .AddColumn("Mode")
-            .AddColumn("Logged model")
-            .AddColumn("Models that ran")
+            .AddColumn("Audit-log model")
+            .AddColumn("Models in recorded calls")
             .AddColumn(new TableColumn("Calls").RightAligned())
             .AddColumn(new TableColumn("Tokens in/out").RightAligned())
             .AddColumn(new TableColumn("Seconds").RightAligned())

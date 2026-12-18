@@ -177,10 +177,10 @@ public class TurnDashboardTests
         Assert.Contains("class=\"routing\"", html);
         Assert.Contains("cell-differ", html);
         Assert.Contains("cell-match", html);
-        Assert.Contains("Each model that ran", html);
+        Assert.Contains("Each model in recorded calls", html);
         Assert.Contains("<svg class=\"daymix\"", html);
         Assert.Contains("Show these numbers as a table", html);
-        Assert.Contains("1 of 2 that ran one model", html);
+        Assert.Contains("1 of 2 whose calls used one model", html);
         Assert.DoesNotContain("<script", html);
     }
 
@@ -414,6 +414,79 @@ public class TurnDashboardTests
         Assert.DoesNotContain("With a trace", html);
         Assert.Contains("Only turns with model-call data are counted.", html);   // the note under the model profile
         Assert.DoesNotContain("Only turns with a trace", html);
+    }
+
+    [Fact]
+    public void ModelCallShare_IsTheShareOfTheTurnInsideItsRecordedModelCalls_NullWhenUnknown_CappedAtOne()
+    {
+        Assert.Equal(0.25, TurnDashboard.ModelCallShare(Turn("1", "a", duration: 8000, steps:
+        [
+            Call(0, "model-a", 0, 1000),
+            new AssistantTurnStep { Ordinal = 1, Kind = TurnStepKind.ExecuteTool, Name = "tool", StartedAt = T0, DurationMs = 6000 },     // a tool is not a model call
+            Call(2, "model-a", 7000, 1000),
+        ])));
+        Assert.Equal(1.0, TurnDashboard.ModelCallShare(Turn("2", "a", duration: 1000, steps: [Call(0, "model-a", 0, 800), Call(1, "model-a", 0, 800)])));   // overlapping calls cap at all of it
+        Assert.Null(TurnDashboard.ModelCallShare(Turn("3", "a")));                                   // no trace
+        Assert.Null(TurnDashboard.ModelCallShare(Turn("4", "a", duration: 0, steps: [Call(0, "model-a", 0, 10)])));   // no length
+    }
+
+    [Fact]
+    public void TheDashboard_ShowsTheMedianTimeInsideRecordedCalls_AndExplainsTheTwoRecordsOfTheModel()
+    {
+        var html = TurnReportRenderer.Render(Data(
+            Turn("t-1", "a", duration: 10000, steps: [Call(0, "model-a", 0, 2000)]),
+            Turn("t-2", "a", duration: 10000, steps: [Call(0, "model-a", 0, 6000)]),
+            Turn("t-3", "a", duration: 10000, steps: [Call(0, "model-a", 0, 9000)])));
+
+        Assert.Contains("Time inside recorded model calls (median)", html);
+        Assert.Contains("<div class=\"kpi-value tabular\">60%</div>", html);
+        Assert.Contains("Two records of the model.", html);
+        Assert.Contains("which one names the model that wrote a given answer is not established", html);
+    }
+
+    [Fact]
+    public void TheTurnRow_ShowsWhenTheTraceSaysItStarted_AndTheShareInModelCalls_OnlyWhenKnown()
+    {
+        var html = TurnReportRenderer.Render(Data(Turn("t-1", "a", day: 0, duration: 100000, steps: [Call(0, "model-a", 0, 33000)])));
+
+        // The helper builds OccurredAt = start of the day and StartedAt = the same instant: nothing to say about a start time.
+        Assert.DoesNotContain(">started ", html);
+        Assert.Contains("33% in model calls", html);
+
+        var ended = new AssistantTurn
+        {
+            TenantId = "t1", VendorId = VendorCatalog.GeminiEnterprise.Id, TraceId = "t-2", AppId = "app-1", OccurredAt = T0.AddSeconds(102), StartedAt = T0, UserId = "ann@example.test",
+            Traced = true, DurationMs = 102000, CallCount = 1, Steps = [Call(0, "model-a", 0, 5000)],
+        };
+        var html2 = TurnReportRenderer.Render(Data(ended));
+
+        Assert.Contains(">started 10:00:00</span>", html2);          // it ended at 10:01:42 (the logged time), and started at 10:00:00
+        Assert.Contains("10:01:42", html2);
+        Assert.Contains("5% in model calls", html2);
+        Assert.DoesNotContain("in model calls", TurnReportRenderer.Render(Data(Turn("t-3", "a"))));   // no trace, no share
+    }
+
+    [Fact]
+    public void TheColumnsAndFilters_NameTheTwoRecords_WithHoverText_AndTheOldWordingIsGone()
+    {
+        var html = TurnReportRenderer.Render(Data(Turn("t-1", "model-a", steps: [Call(0, "model-b", 0, 10)])));
+
+        Assert.Contains(">Audit-log model</th>", html);
+        Assert.Contains(">Models in recorded calls</th>", html);
+        Assert.Contains("title=\"The model field of the vendor's audit log entry", html);
+        Assert.Contains("<label>Model in recorded calls<select id=\"f-model\">", html);
+        Assert.Contains("Only turns whose recorded calls used a different model than the audit log", html);
+        Assert.DoesNotContain(">Logged model<", html);
+        Assert.DoesNotContain(">Models that ran<", html);
+        Assert.DoesNotContain("ran a different model than logged", html);
+        Assert.DoesNotContain("Each model that ran", html);
+    }
+
+    [Fact]
+    public void TheTimelineHeader_SaysHowMuchOfTheTurnTheRecordedCallsCover()
+    {
+        Assert.Contains("Recorded model calls cover ", TurnReportAssets.Script);
+        Assert.Contains("the rest is time inside no recorded model call", TurnReportAssets.Script);
     }
 
     [Fact]
