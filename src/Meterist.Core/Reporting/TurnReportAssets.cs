@@ -104,6 +104,9 @@ public static class TurnReportAssets
             return { el: g, days: days.filter(function (d) { return g.contains(d.el); }), open0: g.open };
           });
 
+          var userRows = new Map();
+          Array.prototype.forEach.call(root.querySelectorAll('tr[data-user-row]'), function (r) { userRows.set(r.getAttribute('data-user-row'), r); });
+
           var q = document.getElementById('f-search');
           var selects = {
             user: document.getElementById('f-user'),
@@ -160,6 +163,53 @@ public static class TurnReportAssets
             });
 
             status.textContent = 'Showing ' + shown.toLocaleString() + ' of ' + bodies.length.toLocaleString() + ' turns';
+            refreshCounts();
+          }
+
+          function fmt(n) { return n.toLocaleString('en-US'); }
+
+          function stamp(ms) {
+            var iso = new Date(ms).toISOString();
+            return iso.slice(0, 10) + ' ' + iso.slice(11, 16);
+          }
+
+          // The Users table, each user's heading and each day's heading count only the turns the filters leave showing.
+          function refreshCounts() {
+            var per = new Map();
+            bodies.forEach(function (tb) {
+              if (tb.hidden) { return; }
+              var d = tb.dataset, t = Number(d.time);
+              var u = per.get(d.user);
+              if (!u) { u = { n: 0, days: new Set(), convs: new Set(), lo: Infinity, hi: -Infinity }; per.set(d.user, u); }
+              u.n++;
+              u.days.add(new Date(t).toISOString().slice(0, 10));
+              if (d.conv) { u.convs.add(d.conv); }
+              if (t < u.lo) { u.lo = t; }
+              if (t > u.hi) { u.hi = t; }
+            });
+
+            userRows.forEach(function (row, key) {
+              var u = per.get(key);
+              row.hidden = !u;
+              if (!u) { return; }
+              row.querySelector('.u-turns').textContent = fmt(u.n);
+              row.querySelector('.u-days').textContent = fmt(u.days.size);
+              row.querySelector('.u-convs').textContent = u.convs.size > 0 ? fmt(u.convs.size) : '-';
+              row.querySelector('.u-first').textContent = stamp(u.lo);
+              row.querySelector('.u-last').textContent = stamp(u.hi);
+            });
+
+            groups.forEach(function (g) {
+              var u = per.get(g.el.getAttribute('data-user'));
+              var stats = g.el.querySelector('.g-stats');
+              if (!u || !stats) { return; }
+              stats.textContent = fmt(u.n) + ' turn(s) on ' + fmt(u.days.size) + ' day(s)' + (u.convs.size > 0 ? ' in ' + fmt(u.convs.size) + ' conversation(s)' : '');
+            });
+
+            days.forEach(function (d) {
+              var count = d.el.querySelector('.d-count');
+              if (count) { count.textContent = fmt(d.rows.filter(function (r) { return !r.hidden; }).length); }
+            });
           }
 
           function dayStart(value) {

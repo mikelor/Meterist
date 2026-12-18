@@ -173,14 +173,14 @@ public static class TurnReportRenderer
                 .OrderBy(g => g.Key)
                 .ToList();
 
-            html.Append($"    <details class=\"user-group\" id=\"user-{(i + 1).ToString(Culture)}\"{open}>\n");
-            html.Append($"      <summary><b>{Encode(users[i].Key)}</b> &mdash; {turns.Count.ToString("N0", Culture)} turn(s) on {days.Count.ToString("N0", Culture)} day(s){(conversations.Count > 0 ? $" in {conversations.Count.ToString("N0", Culture)} conversation(s)" : string.Empty)}</summary>\n");
+            html.Append($"    <details class=\"user-group\" id=\"user-{(i + 1).ToString(Culture)}\" data-user=\"{Encode(users[i].Key)}\"{open}>\n");
+            html.Append($"      <summary><b>{Encode(users[i].Key)}</b> &mdash; <span class=\"g-stats\">{turns.Count.ToString("N0", Culture)} turn(s) on {days.Count.ToString("N0", Culture)} day(s){(conversations.Count > 0 ? $" in {conversations.Count.ToString("N0", Culture)} conversation(s)" : string.Empty)}</span></summary>\n");
 
             foreach (var day in days)
             {
                 var dayTurns = day.OrderBy(t => t.OccurredAt).ThenBy(t => t.TraceId, StringComparer.Ordinal).ToList();
                 html.Append("      <div class=\"day-block\">\n");
-                html.Append($"      <h4 class=\"vendor-subhead\">{Encode(day.Key.ToString("yyyy-MM-dd", Culture))} &mdash; {dayTurns.Count.ToString("N0", Culture)} turn(s)</h4>\n");
+                html.Append($"      <h4 class=\"vendor-subhead\">{Encode(day.Key.ToString("yyyy-MM-dd", Culture))} &mdash; <span class=\"d-count\">{dayTurns.Count.ToString("N0", Culture)}</span> turn(s)</h4>\n");
                 html.Append("      <div class=\"table-scroll\">\n        <table>\n          <thead>\n            <tr>\n              <th><button type=\"button\" class=\"sort\" data-key=\"time\" data-dir=\"asc\">Time (UTC)</button></th>\n              <th>Conversation</th>\n              <th>Mode</th>\n              <th>Logged model</th>\n              <th>Models that ran</th>\n              <th class=\"figure\"><button type=\"button\" class=\"sort\" data-key=\"in\">Tokens in / out</button></th>\n              <th class=\"figure\"><button type=\"button\" class=\"sort\" data-key=\"secs\">Seconds</button></th>\n              <th>State</th>\n              <th>Run</th>\n              <th>Prompt</th>\n              <th>Raw records</th>\n            </tr>\n          </thead>\n");
                 foreach (var turn in dayTurns)
                 {
@@ -227,16 +227,16 @@ public static class TurnReportRenderer
 
     private static void AppendUserIndex(StringBuilder html, IReadOnlyList<IGrouping<string, AssistantTurn>> users)
     {
-        html.Append("    <h4 class=\"vendor-subhead\">Users</h4>\n    <div class=\"table-scroll\">\n      <table>\n        <thead>\n          <tr><th>User</th><th class=\"figure\">Turns</th><th class=\"figure\">Days</th><th class=\"figure\">Conversations</th><th>First (UTC)</th><th>Last (UTC)</th></tr>\n        </thead>\n        <tbody>\n");
+        html.Append("    <h4 class=\"vendor-subhead\">Users <span class=\"muted-dash\">(follows the filters)</span></h4>\n    <div class=\"table-scroll\">\n      <table>\n        <thead>\n          <tr><th>User</th><th class=\"figure\">Turns</th><th class=\"figure\">Days</th><th class=\"figure\">Conversations</th><th>First (UTC)</th><th>Last (UTC)</th></tr>\n        </thead>\n        <tbody>\n");
         for (var i = 0; i < users.Count; i++)
         {
             var turns = users[i];
             html.Append(
-                $"          <tr><th scope=\"row\"><a href=\"#user-{(i + 1).ToString(Culture)}\">{Encode(users[i].Key)}</a></th>"
-                + $"<td class=\"figure tabular\">{turns.Count().ToString("N0", Culture)}</td>"
-                + $"<td class=\"figure tabular\">{turns.Select(t => DateOnly.FromDateTime(t.OccurredAt)).Distinct().Count().ToString("N0", Culture)}</td>"
-                + $"<td class=\"figure tabular\">{(NumberConversations(turns.ToList()).Count is var c and > 0 ? c.ToString("N0", Culture) : "-")}</td>"
-                + $"<td>{Utc(turns.Min(t => t.OccurredAt))}</td><td>{Utc(turns.Max(t => t.OccurredAt))}</td></tr>\n");
+                $"          <tr data-user-row=\"{Encode(users[i].Key)}\"><th scope=\"row\"><a href=\"#user-{(i + 1).ToString(Culture)}\">{Encode(users[i].Key)}</a></th>"
+                + $"<td class=\"figure tabular u-turns\">{turns.Count().ToString("N0", Culture)}</td>"
+                + $"<td class=\"figure tabular u-days\">{turns.Select(t => DateOnly.FromDateTime(t.OccurredAt)).Distinct().Count().ToString("N0", Culture)}</td>"
+                + $"<td class=\"figure tabular u-convs\">{(NumberConversations(turns.ToList()).Count is var c and > 0 ? c.ToString("N0", Culture) : "-")}</td>"
+                + $"<td class=\"u-first\">{Utc(turns.Min(t => t.OccurredAt))}</td><td class=\"u-last\">{Utc(turns.Max(t => t.OccurredAt))}</td></tr>\n");
         }
 
         html.Append("        </tbody>\n      </table>\n    </div>\n");
@@ -264,7 +264,7 @@ public static class TurnReportRenderer
         var ran = TurnDashboard.RanLabel(turn);
         html.Append("        <tbody class=\"turn\"")
             .Append($" data-user=\"{Encode(user)}\" data-model=\"{Encode(ran)}\" data-mode=\"{Encode(turn.SelectionMode.ToString())}\" data-state=\"{Encode(turn.AnswerState ?? "-")}\"")
-            .Append($" data-run=\"{Encode(turn.RunLabel ?? string.Empty)}\" data-differs=\"{(TurnDashboard.Differs(turn) ? "1" : "0")}\"")
+            .Append($" data-run=\"{Encode(turn.RunLabel ?? string.Empty)}\" data-differs=\"{(TurnDashboard.Differs(turn) ? "1" : "0")}\" data-conv=\"{Encode(turn.ConversationId ?? string.Empty)}\"")
             .Append($" data-time=\"{new DateTimeOffset(DateTime.SpecifyKind(turn.OccurredAt, DateTimeKind.Utc)).ToUnixTimeMilliseconds().ToString(Culture)}\"")
             .Append($" data-secs=\"{(turn.DurationMs ?? -1).ToString(Culture)}\" data-in=\"{(turn.Traced ? turn.InputTokens : -1).ToString(Culture)}\"")
             .Append($" data-total=\"{totalMs.ToString(Culture)}\" data-steps=\"{Encode(stepsJson)}\">\n");
