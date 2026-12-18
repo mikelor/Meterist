@@ -335,6 +335,17 @@ public class TurnDashboardTests
     }
 
     [Fact]
+    public void TheReport_UsesTheWholeWindowWithANarrowMargin_WhileProseStaysReadable()
+    {
+        var html = TurnReportRenderer.Render(Data(Turn("t-1", "a", steps: [Call(0, "model-a", 0, 1)])));
+
+        Assert.Contains(".page { max-width: none; padding: 28px 16px 48px; }", html);      // after the shared 1200px reading column, so it wins
+        Assert.True(html.IndexOf(".page { max-width: 1200px", StringComparison.Ordinal) < html.IndexOf(".page { max-width: none", StringComparison.Ordinal));
+        Assert.Contains(".page .audit-intro, .page .small-note, .page .privacy-banner { max-width: 125ch; }", html);
+        Assert.Contains("width: min(2400px, calc(100vw - 112px))", html);                   // the timeline grows with the window
+    }
+
+    [Fact]
     public void AReportWithNoTurns_HasNoDashboard_NoFilterBar_AndNoScript()
     {
         var html = TurnReportRenderer.Render(Data());
