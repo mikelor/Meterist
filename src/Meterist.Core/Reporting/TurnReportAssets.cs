@@ -29,6 +29,9 @@ public static class TurnReportAssets
           --s-several: #9aa0a8; --s-other: #6f737a; --s-none: #474b52;
           --grid-match: #9887ef; --grid-differ: #d28e05;
         }
+        /* The shared report is a reading column; this one is a working table, so it uses the window with a narrow margin. Prose stays readable. */
+        .page { max-width: none; padding: 28px 16px 48px; }
+        .page .audit-intro, .page .small-note, .page .privacy-banner { max-width: 125ch; }
         .privacy-banner { border: 2px solid #b3261e; background: #fdecea; color: #410e0b; padding: 0.75rem 1rem; margin: 1rem 0; border-radius: 6px; }
         .prompt { white-space: pre-wrap; word-break: break-word; min-width: 18rem; max-width: 40rem; font-size: 0.85em; }
         .chain { white-space: nowrap; }
@@ -40,7 +43,7 @@ public static class TurnReportAssets
         .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: baseline; }
         .legend { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 12.5px; color: var(--text-dim); }
         .legend-item { white-space: nowrap; }
-        svg.daymix { width: 100%; height: auto; max-height: 260px; }
+        svg.daymix { width: 100%; max-width: 1300px; height: auto; }
         svg.daymix .grid { stroke: var(--line); stroke-width: 1; }
         svg.daymix .baseline { stroke: var(--line-strong); stroke-width: 1; }
         svg.daymix text.axis { fill: var(--text-dim); font-size: 11px; font-family: var(--font-body); }
@@ -71,7 +74,7 @@ public static class TurnReportAssets
         button.tl-toggle { all: unset; cursor: pointer; display: inline-block; width: 1.4em; color: var(--text-dim); }
         button.tl-toggle:focus-visible { outline: 2px solid var(--text-dim); border-radius: 3px; }
         tr.timeline-row > td { padding: 6px 10px 14px 28px; background: var(--bg-elevated); border-bottom: 1px solid var(--line); }
-        .timeline { display: flex; flex-direction: column; gap: 3px; font-size: 12.5px; position: sticky; left: 0; width: min(1000px, calc(100vw - 128px)); }
+        .timeline { display: flex; flex-direction: column; gap: 3px; font-size: 12.5px; position: sticky; left: 0; width: min(2400px, calc(100vw - 112px)); }
         .tl-head { color: var(--text-dim); margin-bottom: 4px; }
         .tl-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; color: var(--text-dim); margin-bottom: 4px; }
         .tl-row { display: grid; grid-template-columns: minmax(12rem, 22rem) 1fr; gap: 10px; align-items: center; }
