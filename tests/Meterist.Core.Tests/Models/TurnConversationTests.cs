@@ -83,8 +83,8 @@ public class TurnConversationTests
             Turn("a3", "conv-early", minute: 6, steps: [Call(0)]),
             Turn("b1", "conv-early", minute: 7, user: "bob@example.test", steps: [Call(0)])));   // another user's numbering starts again
 
-        Assert.Contains("ann@example.test</b> &mdash; 3 turn(s) on 1 day(s) in 2 conversation(s)", html);
-        Assert.Contains("bob@example.test</b> &mdash; 1 turn(s) on 1 day(s) in 1 conversation(s)", html);
+        Assert.Contains("ann@example.test</b> &mdash; <span class=\"g-stats\">3 turn(s) on 1 day(s) in 2 conversation(s)", html);
+        Assert.Contains("bob@example.test</b> &mdash; <span class=\"g-stats\">1 turn(s) on 1 day(s) in 1 conversation(s)", html);
         Assert.Contains("<td title=\"conv-early\">C1</td>", html);
         Assert.Contains("<td title=\"conv-late\">C2</td>", html);
         Assert.Equal(3, CountOf(html, "<td title=\"conv-early\">C1</td>"));   // two of ann's turns and bob's one
@@ -95,7 +95,7 @@ public class TurnConversationTests
     {
         var html = TurnReportRenderer.Render(Data(Turn(steps: [Call(0)])));
 
-        Assert.DoesNotContain("conversation(s)", html);
+        Assert.DoesNotContain("day(s) in ", html);   // no heading names conversations
         Assert.Contains("<td><span class=\"muted-dash\">-</span></td>", html);
     }
 

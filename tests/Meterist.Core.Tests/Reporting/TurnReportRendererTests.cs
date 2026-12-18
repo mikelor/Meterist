@@ -194,16 +194,16 @@ public class TurnReportRendererTests
         var order = new[]
         {
             turns.IndexOf("id=\"user-1\"", StringComparison.Ordinal),
-            turns.IndexOf("2026-12-01 &mdash; 2 turn(s)", StringComparison.Ordinal),
+            turns.IndexOf("2026-12-01 &mdash; <span class=\"d-count\">2</span> turn(s)", StringComparison.Ordinal),
             turns.IndexOf("10:30:00", StringComparison.Ordinal),
             turns.IndexOf("11:30:00", StringComparison.Ordinal),
-            turns.IndexOf("2026-12-02 &mdash; 1 turn(s)", StringComparison.Ordinal),
+            turns.IndexOf("2026-12-02 &mdash; <span class=\"d-count\">1</span> turn(s)", StringComparison.Ordinal),
             turns.IndexOf("id=\"user-2\"", StringComparison.Ordinal),
         };
         Assert.All(order, i => Assert.True(i >= 0));
         Assert.Equal(order.OrderBy(i => i), order);
-        Assert.Contains("ann@example.test</b> &mdash; 3 turn(s) on 2 day(s)", turns);
-        Assert.Contains("zed@example.test</b> &mdash; 1 turn(s) on 1 day(s)", turns);
+        Assert.Contains("ann@example.test</b> &mdash; <span class=\"g-stats\">3 turn(s) on 2 day(s)", turns);
+        Assert.Contains("zed@example.test</b> &mdash; <span class=\"g-stats\">1 turn(s) on 1 day(s)", turns);
         Assert.DoesNotContain("<th>User</th>\n              <th>Mode</th>", turns);   // the user is the group, not a column
     }
 
@@ -238,8 +238,8 @@ public class TurnReportRendererTests
             TurnBy("ann@example.test", "a2", minute: 14 * 60),        // 00:00 on the 2nd
         ]));
 
-        Assert.Contains("2026-12-01 &mdash; 1 turn(s)", html);
-        Assert.Contains("2026-12-02 &mdash; 1 turn(s)", html);
+        Assert.Contains("2026-12-01 &mdash; <span class=\"d-count\">1</span> turn(s)", html);
+        Assert.Contains("2026-12-02 &mdash; <span class=\"d-count\">1</span> turn(s)", html);
     }
 
     [Fact]
@@ -248,9 +248,9 @@ public class TurnReportRendererTests
         var small = TurnReportRenderer.Render(Data([Turn()]));
         var large = TurnReportRenderer.Render(Data(Enumerable.Range(0, 501).Select(i => Turn($"t{i}", minute: i)).ToList()));
 
-        Assert.Contains("id=\"user-1\" open>", small);
-        Assert.DoesNotContain("id=\"user-1\" open>", large);
-        Assert.Contains("id=\"user-1\">", large);
+        Assert.Contains("id=\"user-1\" data-user=\"ann@example.test\" open>", small);
+        Assert.DoesNotContain("data-user=\"ann@example.test\" open>", large);
+        Assert.Contains("id=\"user-1\" data-user=\"ann@example.test\">", large);
     }
 
     [Fact]

@@ -346,6 +346,39 @@ public class TurnDashboardTests
     }
 
     [Fact]
+    public void TheUsersTable_AndTheGroupAndDayHeadings_CarryTheHooksTheFiltersUpdate()
+    {
+        var html = TurnReportRenderer.Render(Data(
+            Turn("t-1", "a", user: "ann@example.test", conversation: "conv-1", steps: [Call(0, "model-a", 0, 1)]),
+            Turn("t-2", "a", user: "<b>bob</b>@example.test", steps: [Call(0, "model-a", 0, 1)])));
+
+        Assert.Contains("<tr data-user-row=\"ann@example.test\">", html);
+        Assert.Contains("<tr data-user-row=\"&lt;b&gt;bob&lt;/b&gt;@example.test\">", html);
+        foreach (var cell in new[] { "u-turns", "u-days", "u-convs", "u-first", "u-last" })
+        {
+            Assert.Contains($"{cell}\">", html);
+        }
+
+        Assert.Contains("data-user=\"ann@example.test\"", html);                  // the group, to find its row
+        Assert.Contains("<span class=\"g-stats\">1 turn(s) on 1 day(s) in 1 conversation(s)</span>", html);
+        Assert.Contains("<span class=\"d-count\">1</span> turn(s)", html);
+        Assert.Contains("data-conv=\"conv-1\"", html);                            // each turn says its conversation, so the count can be redone
+        Assert.DoesNotContain("<b>bob</b>", html);
+    }
+
+    [Fact]
+    public void TheScript_RecountsTheUsersTableAndHeadings_FromTheTurnsThatRemainShowing()
+    {
+        var script = TurnReportAssets.Script;
+
+        Assert.Contains("function refreshCounts()", script);
+        Assert.Contains("refreshCounts();", script);
+        Assert.Contains("row.hidden = !u;", script);               // a user with no matching turn leaves the table
+        Assert.Contains("if (tb.hidden) { return; }", script);     // only turns that are showing are counted
+        Assert.Contains("new Map()", script);                      // user names are keys of a Map, never of a plain object
+    }
+
+    [Fact]
     public void AReportWithNoTurns_HasNoDashboard_NoFilterBar_AndNoScript()
     {
         var html = TurnReportRenderer.Render(Data());
