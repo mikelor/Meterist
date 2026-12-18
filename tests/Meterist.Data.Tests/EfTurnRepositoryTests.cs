@@ -54,6 +54,37 @@ public class EfTurnRepositoryTests : IDisposable
         InputTokens = steps.Sum(s => s.InputTokens ?? 0), OutputTokens = steps.Sum(s => s.OutputTokens ?? 0), Steps = [.. steps],
     };
 
+    [Fact]
+    public async Task ConversationIdAndFinishReason_RoundTrip_AndAReReadThatAddsThemUpdatesTheStoredTurn()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await _repository.UpsertAsync("t1", Vendor, [Turn(steps: [Call(0, "model-a", 100, 10)])], ct);
+
+        var richer = Turn(steps:
+        [
+            new AssistantTurnStep
+            {
+                Ordinal = 0, Kind = TurnStepKind.GenerateContent, Name = "model-a", StartedAt = T0, DurationMs = 100, InputTokens = 100, OutputTokens = 10,
+                FinishReason = "stop",
+            },
+        ]);
+        var withConversation = new AssistantTurn
+        {
+            TenantId = richer.TenantId, VendorId = richer.VendorId, TraceId = richer.TraceId, AppId = richer.AppId, OccurredAt = richer.OccurredAt, UserId = richer.UserId,
+            UserEmail = richer.UserEmail, SelectionMode = richer.SelectionMode, AuditModel = richer.AuditModel, AnswerState = richer.AnswerState, LogInsertId = richer.LogInsertId,
+            SessionId = richer.SessionId, PromptText = richer.PromptText, PromptCharCount = richer.PromptCharCount, Traced = true, StartedAt = richer.StartedAt,
+            DurationMs = richer.DurationMs, CallCount = richer.CallCount, InputTokens = richer.InputTokens, OutputTokens = richer.OutputTokens, Steps = richer.Steps,
+            ConversationId = "conv-1",
+        };
+
+        Assert.Equal(new TurnUpsertResult(0, 1, 0), await _repository.UpsertAsync("t1", Vendor, [withConversation], ct));
+
+        var stored = Assert.Single(await All());
+        Assert.Equal("conv-1", stored.ConversationId);
+        Assert.Equal("stop", stored.Steps[0].FinishReason);
+        Assert.Equal(new TurnUpsertResult(0, 0, 1), await _repository.UpsertAsync("t1", Vendor, [withConversation], ct));
+    }
+
     private Task<IReadOnlyList<AssistantTurn>> All(string tenant = "t1") =>
         _repository.QueryAsync(new TurnQuery(tenant, Vendor), TestContext.Current.CancellationToken);
 

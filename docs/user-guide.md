@@ -180,7 +180,8 @@ dotnet run --project src/Meterist.Cli -- turns export --tenant <your-tenant-id> 
 Both take `--since`/`--until` (UTC, the same forms as `turns pull`, any age because the turns are already stored; default the 24 hours
 before `--until`), `--user` and `--run-label` to narrow the turns. The export has one row per turn: time, trace id, user, mode, requested
 and logged model, answer state, run label, whether it was traced, calls, tokens, duration, the **model chain** (`model-a > model-b`, the
-models that ran in order), every step, the session id, the prompt length, the **prompt text where it was stored**, and links to the raw
+models that ran in order), every step, the session id, the **conversation id** (the vendor's `gen_ai.conversation.id`, shared by the turns of one
+conversation, blank when not carried), **how each call ended** (`finish_reasons`, for example `stop|stop|length`), the prompt length, the **prompt text where it was stored**, and links to the raw
 trace and log entry in Google's console. A turn with no trace has blank calls and tokens (unknown, not zero). It writes to
 `artifacts/evaluation/turns-<tenant>-<date and time>.csv` by default (its own folder under the git-ignored `artifacts/`, so it is not sent with the client reports beside it), which is relative to the folder you run the command from (git ignores `artifacts/` only when that is the repository root, so give `--out` a path
 you know is safe otherwise); the full path is printed. It never leaves a half-written file, and will not overwrite an existing file without `--force`; `--no-prompts` leaves the prompt
@@ -198,7 +199,8 @@ dotnet run --project src/Meterist.Cli -- turns report --tenant <your-tenant-id> 
 The turns are **grouped by user, then by day (UTC)**, oldest first within a day, under a user index at the top that links to each group
 (with more than 500 turns the groups start collapsed; click a user to open it). For each turn it shows the UTC time, the mode (Auto or Explicit), the model the log recorded (and the one asked for, on an
 Explicit turn), the **models that ran in order with each call's input and output tokens**, the other steps (tools, connectors, searches),
-the duration, the answer state, the run label, the **prompt text where it was stored** (a turn pulled while the tenant's `PromptCapture` was off
+the duration, the answer state, the run label, the **conversation** (numbered C1, C2, ... per user in the order they began, with the vendor's id on hover, so the turns of one multi-turn
+exchange can be seen together; a call's end is shown, as `ended: length`, only when it did not simply stop), the **prompt text where it was stored** (a turn pulled while the tenant's `PromptCapture` was off
 shows "not stored"; turn it on and pull the window again to fill the prompts in, as long as the turns are still inside Google's 30 days), and links to the raw trace and log entry in Google's
 console; above the table is a summary of how the model was chosen, which model the log recorded, which models actually ran (turns, calls
 and tokens), how often a turn called several models, how often the logged model was not one that ran, and the run labels. It takes the

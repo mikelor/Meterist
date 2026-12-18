@@ -1010,6 +1010,18 @@ has the labels `gen_ai.request.model`, `gen_ai.usage.input_tokens`, `gen_ai.usag
 client-side). Span labels can contain raw control characters, which must be cleaned before JSON parsing; the v1 `spanId`
 is decimal.
 
+**Live check of the span labels (2026-12-18, a test tenant, label names only, 5 traces).** A `generate_content` span carries
+`cloud.account.id`, `cloud.platform`, `cloud.provider`, `cloud.region`, `cloud.resource.id`, `gcp.project_id`,
+`gemini_enterprise.assist_token`, `gen_ai.conversation.id`, `gen_ai.operation.name`, `gen_ai.request.model`,
+`gen_ai.response.finish_reasons`, `gen_ai.usage.input_tokens` and `gen_ai.usage.output_tokens`. It does **not** carry
+`gen_ai.usage.cache_read.input_tokens` or `gen_ai.usage.reasoning.output_tokens` (the spike saw those on the `gen_ai` log only), so cache-read
+and reasoning tokens are not available from Cloud Trace; getting them needs the `gen_ai` log (issue #133, and whether its `fields` partial
+response can leave the message content out is unverified). Meterist reads two of the labels that are there: `gen_ai.response.finish_reasons`
+per call (reduced to a short plain word, or words joined by a comma, whether the label is a word or a JSON list; anything else is dropped) and
+`gen_ai.conversation.id` per turn (from the model calls; the earliest call's if they ever differ; kept only if it is a plain id). The
+conversation id is expected to be the same for every turn of one conversation, which would give the multi-turn grouping (issue #131): that
+is **unverified**, as is whether it equals the session id in the audit entry's answer name.
+
 **Join and quirks.** The trace ID joins the audit entry, the (unread) `gen_ai` log and the spans. On one Auto turn the
 audit entry's model (`gemini-3.6-flash`) differed from its spans' `gen_ai.request.model` (`gemini-3.5-flash`), so
 Meterist will keep both and overwrite neither. One 24-hour sample on a test tenant had 36 turns, 141 model calls and about

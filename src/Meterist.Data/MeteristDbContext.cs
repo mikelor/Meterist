@@ -110,6 +110,7 @@ public sealed class MeteristDbContext : DbContext
             entity.Property(t => t.TraceId).HasMaxLength(128);
             entity.Property(t => t.LogInsertId).HasMaxLength(128);
             entity.Property(t => t.SessionId).HasMaxLength(256);
+            entity.Property(t => t.ConversationId).HasMaxLength(128);
             entity.Property(t => t.AppId).HasMaxLength(256);
             entity.Property(t => t.UserId).HasMaxLength(256);
             entity.Property(t => t.UserEmail).HasMaxLength(320);
@@ -143,6 +144,7 @@ public sealed class MeteristDbContext : DbContext
 
             entity.Property(s => s.Kind).HasConversion<string>().HasMaxLength(32);
             entity.Property(s => s.Name).HasMaxLength(256);
+            entity.Property(s => s.FinishReason).HasMaxLength(64);
             entity.Property(s => s.StartedAt).HasConversion(utcOrNull);
         });
 

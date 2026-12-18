@@ -15,7 +15,7 @@ partial class MeteristDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261217053518_AddAssistantTurns";
+    public override string LastMigrationId => "20261218025018_AddTurnConversationAndFinishReason";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -102,6 +102,10 @@ partial class MeteristDbContextModelSnapshot : ModelSnapshot
                 b.Property<int>("CallCount")
                     .HasColumnType("INTEGER");
 
+                b.Property<string>("ConversationId")
+                    .HasMaxLength(128)
+                    .HasColumnType("TEXT");
+
                 b.Property<long?>("DurationMs")
                     .HasColumnType("INTEGER");
 
@@ -186,6 +190,10 @@ partial class MeteristDbContextModelSnapshot : ModelSnapshot
 
                 b.Property<long?>("DurationMs")
                     .HasColumnType("INTEGER");
+
+                b.Property<string>("FinishReason")
+                    .HasMaxLength(64)
+                    .HasColumnType("TEXT");
 
                 b.Property<long?>("InputTokens")
                     .HasColumnType("INTEGER");

@@ -68,6 +68,79 @@ public class GeminiTraceTests
     private static IResponseBuilder Json(string body) =>
         Response.Create().WithStatusCode(200).WithHeader("Content-Type", "application/json").WithBody(body);
 
+    private static string Call(string model, string start, string extraLabels) => Span(
+        "generate_content " + model, start, "2026-12-01T10:00:09.000000Z",
+        $"\"gen_ai.request.model\": \"{model}\", \"cloud.resource.id\": \"{Resource("app-1")}\"" + extraLabels);
+
+    [Fact]
+    public async Task Read_TheFinishReasonOfEachCall_AndTheConversationIdOfTheTurn_AreReadFromTheModelCallSpans()
+    {
+        using var server = WireMockServer.Start();
+        Respond(server, Page(Trace(
+            "trace-1",
+            Span("AssistantService/StreamAssist", "2026-12-01T10:00:00.000000Z", "2026-12-01T10:00:09.000000Z", "\"gen_ai.conversation.id\": \"root-conv\""),
+            Call("model-a", "2026-12-01T10:00:01.000000Z", ", \"gen_ai.conversation.id\": \"conv-1\", \"gen_ai.response.finish_reasons\": \"stop\""),
+            Call("model-a", "2026-12-01T10:00:05.000000Z", ", \"gen_ai.conversation.id\": \"conv-1\", \"gen_ai.response.finish_reasons\": \"[\\\"length\\\"]\"")) + ",\n" +
+            Trace("trace-2", Call("model-a", "2026-12-01T10:00:01.000000Z", string.Empty))));
+
+        var result = await Repository(server).ListTurnTracesAsync(Credential(), From, To, TestContext.Current.CancellationToken);
+
+        var one = result.Traces.Single(t => t.TraceId == "trace-1");
+        Assert.Equal("conv-1", one.ConversationId);                                // from the model calls, not the root span
+        Assert.Equal(["stop", "length"], one.Steps.Select(s => s.FinishReason));
+        var two = result.Traces.Single(t => t.TraceId == "trace-2");
+        Assert.Null(two.ConversationId);
+        Assert.Null(Assert.Single(two.Steps).FinishReason);                        // not reported is null
+    }
+
+    [Fact]
+    public async Task Read_ACallsThatDisagreeOnTheConversation_TheEarliestCallSpeaksForTheTurn_InAnyOrder()
+    {
+        using var server = WireMockServer.Start();
+        Respond(server, Page(Trace(
+            "trace-1",
+            Call("model-a", "2026-12-01T10:00:05.000000Z", ", \"gen_ai.conversation.id\": \"conv-late\""),
+            Call("model-a", "2026-12-01T10:00:01.000000Z", ", \"gen_ai.conversation.id\": \"conv-early\""))));
+
+        var result = await Repository(server).ListTurnTracesAsync(Credential(), From, To, TestContext.Current.CancellationToken);
+
+        Assert.Equal("conv-early", Assert.Single(result.Traces).ConversationId);
+    }
+
+    [Theory]
+    [InlineData("has space")]
+    [InlineData("a/b")]
+    [InlineData("<b>x</b>")]
+    public async Task Read_AConversationIdThatIsNotAPlainId_IsNotKept(string id)
+    {
+        using var server = WireMockServer.Start();
+        Respond(server, Page(Trace("trace-1", Call("model-a", "2026-12-01T10:00:01.000000Z", $", \"gen_ai.conversation.id\": \"{id}\""))));
+
+        var result = await Repository(server).ListTurnTracesAsync(Credential(), From, To, TestContext.Current.CancellationToken);
+
+        Assert.Null(Assert.Single(result.Traces).ConversationId);
+    }
+
+    [Theory]
+    [InlineData("stop", "stop")]
+    [InlineData("  length ", "length")]
+    [InlineData("[\"stop\"]", "stop")]
+    [InlineData("[\"stop\",\"length\"]", "stop,length")]
+    [InlineData("MAX_TOKENS", "MAX_TOKENS")]
+    [InlineData("[]", null)]
+    [InlineData("", null)]
+    [InlineData(null, null)]
+    [InlineData("a long sentence with spaces that is plainly not a finish reason", null)]
+    [InlineData("<script>", null)]
+    [InlineData("[\"stop\"", null)]
+    [InlineData("{\"a\":1}", null)]
+    public void NormalizeFinishReason_KeepsOnlyAShortPlainWord(string? raw, string? expected) =>
+        Assert.Equal(expected, HttpGeminiTraceRepository.NormalizeFinishReason(raw));
+
+    [Fact]
+    public void NormalizeFinishReason_DropsAnythingLongerThan64Characters() =>
+        Assert.Null(HttpGeminiTraceRepository.NormalizeFinishReason(new string('a', 65)));
+
     [Fact]
     public async Task Read_SendsTheWindowViewFilterAndBearerToken()
     {

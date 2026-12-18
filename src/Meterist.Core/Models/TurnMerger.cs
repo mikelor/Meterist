@@ -42,6 +42,7 @@ public static class TurnMerger
             TraceId = existing.TraceId,
             LogInsertId = Prefer(incoming.LogInsertId, existing.LogInsertId),
             SessionId = Prefer(incoming.SessionId, existing.SessionId),
+            ConversationId = Prefer(incoming.ConversationId, existing.ConversationId),
             AppId = string.IsNullOrWhiteSpace(incoming.AppId) ? existing.AppId : incoming.AppId,
             // The time the vendor logged the turn and the person who sent it do not change between reads of the same turn, so the
             // stored values stay: a vendor that reports the time slightly differently would otherwise make every pull an update.
@@ -74,6 +75,7 @@ public static class TurnMerger
         && string.Equals(a.TraceId, b.TraceId, StringComparison.Ordinal)
         && a.LogInsertId == b.LogInsertId
         && a.SessionId == b.SessionId
+        && a.ConversationId == b.ConversationId
         && a.AppId == b.AppId
         && a.OccurredAt == b.OccurredAt
         && a.StartedAt == b.StartedAt
@@ -106,7 +108,8 @@ public static class TurnMerger
             var x = a[i];
             var y = b[i];
             if (x.Ordinal != y.Ordinal || x.Kind != y.Kind || x.Name != y.Name || x.StartedAt != y.StartedAt
-                || x.DurationMs != y.DurationMs || x.InputTokens != y.InputTokens || x.OutputTokens != y.OutputTokens)
+                || x.DurationMs != y.DurationMs || x.InputTokens != y.InputTokens || x.OutputTokens != y.OutputTokens
+                || x.FinishReason != y.FinishReason)
             {
                 return false;
             }

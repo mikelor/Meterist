@@ -44,6 +44,21 @@ public class GeminiTurnJoinerTests
         GeminiTurnJoiner.Join("t1", Vendor, entries, traces, label);
 
     [Fact]
+    public void TheConversationIdAndFinishReasons_PassFromTheTraceToTheTurn_AndAnUnsafeOrOverlongOneIsDropped()
+    {
+        var call = new TraceStep { Kind = TurnStepKind.GenerateContent, Name = "model-a", StartedAt = T0, DurationMs = 100, InputTokens = 1, OutputTokens = 1, FinishReason = "stop" };
+
+        var turn = Assert.Single(Join([Entry()], [new TurnTrace { TraceId = "trace-1", ConversationId = "conv-1", Steps = [call] }]).Turns);
+        var unsafeId = Assert.Single(Join([Entry("trace-2")], [new TurnTrace { TraceId = "trace-2", ConversationId = "has space", Steps = [call] }]).Turns);
+        var untraced = Assert.Single(Join([Entry("trace-3")], []).Turns);
+
+        Assert.Equal("conv-1", turn.ConversationId);
+        Assert.Equal("stop", turn.Steps[0].FinishReason);
+        Assert.Null(unsafeId.ConversationId);
+        Assert.Null(untraced.ConversationId);
+    }
+
+    [Fact]
     public void ATracedTurn_TakesItsFactsFromTheEntryAndItsStepsAndTotalsFromTheTrace()
     {
         var result = Join(

@@ -10,6 +10,18 @@ public static class AssistantTurnExtensions
     public static string ModelChain(this AssistantTurn turn) =>
         string.Join(" > ", turn.Steps.Where(s => s.Kind == TurnStepKind.GenerateContent).OrderBy(s => s.Ordinal).Select(s => s.Name));
 
+    /// <summary>
+    /// How each model call ended, in call order, joined by <c>|</c> (for example <c>stop|stop|length</c>); a call that reported none shows as
+    /// <c>-</c>. Empty when no call reported one.
+    /// </summary>
+    public static string FinishReasons(this AssistantTurn turn)
+    {
+        var calls = turn.Steps.Where(s => s.Kind == TurnStepKind.GenerateContent).OrderBy(s => s.Ordinal).ToList();
+        return calls.All(s => string.IsNullOrEmpty(s.FinishReason))
+            ? string.Empty
+            : string.Join("|", calls.Select(s => string.IsNullOrEmpty(s.FinishReason) ? "-" : s.FinishReason));
+    }
+
     /// <summary>Every step (model calls, tools, connectors, searches) as <c>Kind:name</c>, in order, joined by <c> | </c>.</summary>
     public static string StepList(this AssistantTurn turn) =>
         string.Join(" | ", turn.Steps.OrderBy(s => s.Ordinal).Select(s => $"{s.Kind}:{s.Name}"));
