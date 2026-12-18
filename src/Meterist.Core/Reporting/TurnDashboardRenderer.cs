@@ -127,7 +127,7 @@ public static class TurnDashboardRenderer
         }
 
         html.Append("        </tbody>\n      </table>\n    </div>\n");
-        html.Append("    <p class=\"small-note\">A call is one model request inside a turn; a turn can make several. Median and slowest 5% are call lengths; input and output are average tokens per call. Input tokens grow call by call because each call carries the conversation and the tool results so far. Only turns with a trace are counted.</p>\n");
+        html.Append("    <p class=\"small-note\">A call is one model request inside a turn; a turn can make several. Median and slowest 5% are call lengths; input and output are average tokens per call. Input tokens grow call by call because each call carries the conversation and the tool results so far. Only turns with model-call data are counted.</p>\n");
     }
 
     private static void AppendDayMix(StringBuilder html, TurnDashboard dashboard)
