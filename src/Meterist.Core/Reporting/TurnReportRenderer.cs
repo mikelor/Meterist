@@ -138,7 +138,7 @@ public static class TurnReportRenderer
     private static void AppendTurns(StringBuilder html, TurnReportData data)
     {
         html.Append("  <section>\n    <div class=\"eyebrow\">The turns</div>\n    <h2>Each prompt and the models that answered it</h2>\n");
-        html.Append("    <p class=\"audit-intro\">Grouped by user, then by day (UTC), oldest first within each day; click a column heading to sort a day, and the arrow at the start of a row to see the turn's timeline. <b>Logged model</b> is what the vendor's audit log recorded for the turn; <b>Models that ran</b> are the model calls in the trace, in order, with each call's input and output tokens. On an Auto turn the two can differ. A turn with no model-call data shows <i>no model-call data</i>: the log has the turn (user, mode, model) but Cloud Trace had no trace with a model-call span for it, so its calls and tokens are unknown, not zero.</p>\n");
+        html.Append("    <p class=\"audit-intro\">Grouped by user, then by day (UTC), oldest first within each day; click a column heading to sort a day, and the arrow at the start of a row to see the turn's timeline. <b>Time</b> is when the audit log wrote the turn, which is when it finished; the line under it is when the trace says it started. <b>Audit-log model</b> is the model field of the vendor's audit log entry for the turn; <b>Models in recorded calls</b> are the model calls Cloud Trace recorded, one per line in order, with each call's input and output tokens. The two are separate records and can differ (see the dashboard), and the line under Seconds is the share of the turn's length that lies inside the recorded calls. A turn with no model-call data shows <i>no model-call data</i>: the log has the turn (user, mode, model) but Cloud Trace had no trace with a model-call span for it, so its calls and tokens are unknown, not zero.</p>\n");
 
         if (data.Turns.Count == 0)
         {
@@ -181,7 +181,7 @@ public static class TurnReportRenderer
                 var dayTurns = day.OrderBy(t => t.OccurredAt).ThenBy(t => t.TraceId, StringComparer.Ordinal).ToList();
                 html.Append("      <div class=\"day-block\">\n");
                 html.Append($"      <h4 class=\"vendor-subhead\">{Encode(day.Key.ToString("yyyy-MM-dd", Culture))} &mdash; <span class=\"d-count\">{dayTurns.Count.ToString("N0", Culture)}</span> turn(s)</h4>\n");
-                html.Append("      <div class=\"table-scroll\">\n        <table>\n          <thead>\n            <tr>\n              <th><button type=\"button\" class=\"sort\" data-key=\"time\" data-dir=\"asc\">Time (UTC)</button></th>\n              <th>Conversation</th>\n              <th>Mode</th>\n              <th>Logged model</th>\n              <th>Models that ran</th>\n              <th class=\"figure\"><button type=\"button\" class=\"sort\" data-key=\"in\">Tokens in / out</button></th>\n              <th class=\"figure\"><button type=\"button\" class=\"sort\" data-key=\"secs\">Seconds</button></th>\n              <th>State</th>\n              <th>Run</th>\n              <th>Prompt</th>\n              <th>Raw records</th>\n            </tr>\n          </thead>\n");
+                html.Append("      <div class=\"table-scroll\">\n        <table>\n          <thead>\n            <tr>\n              <th><button type=\"button\" class=\"sort\" data-key=\"time\" data-dir=\"asc\">Time (UTC)</button></th>\n              <th>Conversation</th>\n              <th>Mode</th>\n              <th title=\"The model field of the vendor's audit log entry for the turn (described by the vendor as the model the assistant ran)\">Audit-log model</th>\n              <th title=\"The models named in the model-call spans Cloud Trace recorded for the turn, one line per call. These can differ from the audit-log model, and a turn can spend most of its time outside any recorded call\">Models in recorded calls</th>\n              <th class=\"figure\"><button type=\"button\" class=\"sort\" data-key=\"in\">Tokens in / out</button></th>\n              <th class=\"figure\"><button type=\"button\" class=\"sort\" data-key=\"secs\">Seconds</button></th>\n              <th>State</th>\n              <th>Run</th>\n              <th>Prompt</th>\n              <th>Raw records</th>\n            </tr>\n          </thead>\n");
                 foreach (var turn in dayTurns)
                 {
                     AppendTurn(html, turn, users[i].Key, data, conversations);
@@ -213,13 +213,13 @@ public static class TurnReportRenderer
         html.Append("    <div class=\"filter-bar\" role=\"search\">\n");
         html.Append("      <label>Search<input type=\"search\" id=\"f-search\" placeholder=\"prompt, model, user, run\" autocomplete=\"off\"></label>\n");
         html.Append($"      <label>User<select id=\"f-user\">{Options(users, "All users")}</select></label>\n");
-        html.Append($"      <label>Model that ran<select id=\"f-model\">{Options(models, "Any model")}</select></label>\n");
+        html.Append($"      <label>Model in recorded calls<select id=\"f-model\">{Options(models, "Any model")}</select></label>\n");
         html.Append($"      <label>Mode<select id=\"f-mode\">{Options(modes, "Any mode")}</select></label>\n");
         html.Append($"      <label>State<select id=\"f-state\">{Options(states, "Any state")}</select></label>\n");
         html.Append($"      <label>Run<select id=\"f-run\">{Options(runs, "Any run")}</select></label>\n");
         html.Append($"      <label>From (UTC date)<input type=\"date\" id=\"f-from\" min=\"{first}\" max=\"{last}\"></label>\n");
         html.Append($"      <label>To (UTC date)<input type=\"date\" id=\"f-to\" min=\"{first}\" max=\"{last}\"></label>\n");
-        html.Append("      <label class=\"check\"><input type=\"checkbox\" id=\"f-differs\"> Only turns that ran a different model than logged</label>\n");
+        html.Append("      <label class=\"check\"><input type=\"checkbox\" id=\"f-differs\"> Only turns whose recorded calls used a different model than the audit log</label>\n");
         html.Append("      <button type=\"button\" id=\"f-clear\">Clear</button>\n");
         html.Append($"      <span class=\"filter-status\" id=\"f-status\" role=\"status\" aria-live=\"polite\">Showing {data.Turns.Count.ToString("N0", Culture)} of {data.Turns.Count.ToString("N0", Culture)} turns</span>\n");
         html.Append("    </div>\n");
@@ -269,7 +269,7 @@ public static class TurnReportRenderer
             .Append($" data-secs=\"{(turn.DurationMs ?? -1).ToString(Culture)}\" data-in=\"{(turn.Traced ? turn.InputTokens : -1).ToString(Culture)}\"")
             .Append($" data-total=\"{totalMs.ToString(Culture)}\" data-steps=\"{Encode(stepsJson)}\">\n");
         html.Append("          <tr>\n");
-        html.Append($"            <td class=\"tabular time-cell\"><button type=\"button\" class=\"tl-toggle\" aria-expanded=\"false\" aria-label=\"Show this turn's timeline\" title=\"Show this turn's timeline\">&#9656;</button>{Encode(turn.OccurredAt.ToString("HH:mm:ss", Culture))}</td>\n");
+        html.Append($"            <td class=\"tabular time-cell\"><button type=\"button\" class=\"tl-toggle\" aria-expanded=\"false\" aria-label=\"Show this turn's timeline\" title=\"Show this turn's timeline\">&#9656;</button>{Encode(turn.OccurredAt.ToString("HH:mm:ss", Culture))}{StartedLine(turn)}</td>\n");
         html.Append(turn.ConversationId is { } conversation && conversations.TryGetValue(conversation, out var label)
             ? $"            <td title=\"{Encode(conversation)}\">{Encode(label)}</td>\n"
             : "            <td><span class=\"muted-dash\">-</span></td>\n");
@@ -279,7 +279,7 @@ public static class TurnReportRenderer
         html.Append(turn.Traced
             ? $"            <td class=\"figure tabular\">{turn.InputTokens.ToString("N0", Culture)} / {turn.OutputTokens.ToString("N0", Culture)}</td>\n"
             : "            <td class=\"figure\">-</td>\n");
-        html.Append($"            <td class=\"figure tabular\">{(turn.DurationMs is { } ms ? (ms / 1000.0).ToString("0.0", Culture) : "-")}</td>\n");
+        html.Append($"            <td class=\"figure tabular\">{(turn.DurationMs is { } ms ? (ms / 1000.0).ToString("0.0", Culture) : "-")}{ShareLine(turn)}</td>\n");
         html.Append($"            <td>{Encode(turn.AnswerState ?? "-")}</td>\n");
         html.Append($"            <td>{Encode(turn.RunLabel ?? string.Empty)}</td>\n");
         html.Append("            <td>").Append(PromptCell(turn, data.IncludePrompts)).Append("</td>\n");
@@ -322,6 +322,17 @@ public static class TurnReportRenderer
 
         return (JsonSerializer.Serialize(rows), Math.Max(total, 1));
     }
+
+    // The audit log writes a turn when it ends; the trace knows when it began. Shown only when they are more than two seconds apart.
+    private static string StartedLine(AssistantTurn turn) =>
+        turn.StartedAt is { } started && (turn.OccurredAt - started).TotalSeconds > 2
+            ? $"<br><span class=\"muted-dash\" title=\"When the trace says the turn started; the time above is when the audit log wrote it\">started {Encode(started.ToString("HH:mm:ss", Culture))}</span>"
+            : string.Empty;
+
+    private static string ShareLine(AssistantTurn turn) =>
+        TurnDashboard.ModelCallShare(turn) is { } share
+            ? $"<br><span class=\"muted-dash\" title=\"The share of the turn's length that lies inside its recorded model calls\">{(share * 100).ToString("0", Culture)}% in model calls</span>"
+            : string.Empty;
 
     // How a call ended is shown only when it did not simply stop, since a plain "stop" on every call is noise; the CSV has every one.
     private static string Ended(AssistantTurnStep step) =>

@@ -19,6 +19,7 @@ public static class TurnDashboardRenderer
         var html = new StringBuilder();
         html.Append("  <section class=\"dashboard\" id=\"dashboard\">\n    <div class=\"eyebrow\">Dashboard</div>\n    <h2>At a glance</h2>\n");
         html.Append("    <p class=\"audit-intro\">All of the turns in this report, whatever the filters below are set to. Counts, durations and token totals: evaluation data, not billing.</p>\n");
+        html.Append("    <p class=\"audit-intro\"><b>Two records of the model.</b> The <b>audit-log model</b> is the model field of the vendor's audit log entry for the turn (the vendor describes it as the model the assistant ran). The <b>recorded calls</b> are the model-call spans Cloud Trace holds for the turn. They are separate records and can disagree, and which one names the model that wrote a given answer is not established. A turn can also spend most of its time outside any recorded call (the share is shown under Seconds), so its recorded calls may not include the call that wrote the answer.</p>\n");
 
         AppendTiles(html, dashboard.Kpis);
         foreach (var grid in dashboard.Grids)
@@ -38,11 +39,14 @@ public static class TurnDashboardRenderer
         Tile(html, "Turns", Number(k.Turns), $"{Number(k.Users)} user(s)" + (k.Conversations > 0 ? $" · {Number(k.Conversations)} conversation(s)" : string.Empty));
         Tile(html, "Auto mode", Percent(k.AutoTurns, k.Turns), $"{Number(k.AutoTurns)} of {Number(k.Turns)} turns");
         Tile(
-            html, "Auto turns that ran a different model than logged",
+            html, "Auto turns whose recorded calls used a different model than the audit log",
             k.ComparableAutoTurns == 0 ? "-" : Percent(k.AutoTurnsThatDiffered, k.ComparableAutoTurns),
-            k.ComparableAutoTurns == 0 ? "no comparable Auto turns" : $"{Number(k.AutoTurnsThatDiffered)} of {Number(k.ComparableAutoTurns)} that ran one model");
+            k.ComparableAutoTurns == 0 ? "no comparable Auto turns" : $"{Number(k.AutoTurnsThatDiffered)} of {Number(k.ComparableAutoTurns)} whose calls used one model");
         Tile(html, "With model-call data", Percent(k.Traced, k.Turns), $"{Number(k.Turns - k.Traced)} without (calls and tokens unknown)");
         Tile(html, "Turn time (median)", Seconds(k.MedianTurnSeconds), k.P95TurnSeconds is { } p95 ? $"slowest 5% over {Seconds(p95)}" : "no durations");
+        Tile(
+            html, "Time inside recorded model calls (median)", k.MedianModelCallShare is { } share ? (share * 100).ToString("0", Culture) + "%" : "-",
+            "of a turn's length; the rest has no recorded model call");
         Tile(
             html, "Model calls per turn", k.AverageCallsPerTurn is { } calls ? calls.ToString("0.0", Culture) : "-",
             $"{Number(k.InputTokens)} tokens in · {Number(k.OutputTokens)} out");
@@ -59,7 +63,7 @@ public static class TurnDashboardRenderer
     private static void AppendGrid(StringBuilder html, RoutingGrid grid, DashboardKpis kpis)
     {
         var modeName = grid.Mode.ToString();
-        html.Append($"    <h4 class=\"vendor-subhead\">{Encode(modeName)} turns: {Encode(grid.RowTitle.ToLowerInvariant())} (rows) against the model that ran (columns)</h4>\n");
+        html.Append($"    <h4 class=\"vendor-subhead\">{Encode(modeName)} turns: {Encode(grid.RowTitle.ToLowerInvariant())} (rows) against the model in recorded calls (columns)</h4>\n");
         html.Append("    <div class=\"table-scroll\">\n      <table class=\"routing\">\n        <thead>\n          <tr><th>");
         html.Append(Encode(grid.RowTitle)).Append("</th>");
         foreach (var column in grid.Columns)
@@ -93,7 +97,7 @@ public static class TurnDashboardRenderer
 
         if (grid.Mode == Models.TurnSelectionMode.Auto && kpis.ComparableAutoTurns > 0)
         {
-            html.Append($"    <p class=\"small-note\">{Number(kpis.AutoTurnsThatDiffered)} of {Number(kpis.ComparableAutoTurns)} Auto turns that ran one model ran a different model than the log recorded. ");
+            html.Append($"    <p class=\"small-note\">{Number(kpis.AutoTurnsThatDiffered)} of {Number(kpis.ComparableAutoTurns)} Auto turns whose recorded calls used one model had a different model in the audit log. ");
         }
         else
         {
@@ -117,7 +121,7 @@ public static class TurnDashboardRenderer
             return;
         }
 
-        html.Append("    <h4 class=\"vendor-subhead\">Each model that ran</h4>\n    <div class=\"table-scroll\">\n      <table>\n        <thead>\n          <tr><th>Model</th><th class=\"figure\">Turns</th><th class=\"figure\">Calls</th><th class=\"figure\">Median call</th><th class=\"figure\">Slowest 5%</th><th class=\"figure\">Input / call</th><th class=\"figure\">Output / call</th></tr>\n        </thead>\n        <tbody>\n");
+        html.Append("    <h4 class=\"vendor-subhead\">Each model in recorded calls</h4>\n    <div class=\"table-scroll\">\n      <table>\n        <thead>\n          <tr><th>Model</th><th class=\"figure\">Turns</th><th class=\"figure\">Calls</th><th class=\"figure\">Median call</th><th class=\"figure\">Slowest 5%</th><th class=\"figure\">Input / call</th><th class=\"figure\">Output / call</th></tr>\n        </thead>\n        <tbody>\n");
         foreach (var row in dashboard.Profile)
         {
             html.Append($"          <tr><th scope=\"row\">{Swatch(dashboard, row.Model)}{Encode(row.Model)}</th>")
@@ -145,7 +149,7 @@ public static class TurnDashboardRenderer
         var slot = (double)plotWidth / dashboard.DayMix.Count;
         var thickness = Math.Max(2, Math.Min(24, slot - 4));
 
-        html.Append("    <h4 class=\"vendor-subhead\">Turns per day by the model that ran</h4>\n");
+        html.Append("    <h4 class=\"vendor-subhead\">Turns per day by the model in recorded calls</h4>\n");
         html.Append("    <div class=\"legend\">");
         foreach (var label in dashboard.MixLabels)
         {
@@ -154,7 +158,7 @@ public static class TurnDashboardRenderer
 
         html.Append("</div>\n");
 
-        var summary = $"Stacked columns, one per UTC day from {dashboard.DayMix[0].Day:yyyy-MM-dd} to {dashboard.DayMix[^1].Day:yyyy-MM-dd}, of turns by the model that ran; the busiest day has {Number(dashboard.DayMix.Max(d => d.Total))}.";
+        var summary = $"Stacked columns, one per UTC day from {dashboard.DayMix[0].Day:yyyy-MM-dd} to {dashboard.DayMix[^1].Day:yyyy-MM-dd}, of turns by the model in their recorded calls; the busiest day has {Number(dashboard.DayMix.Max(d => d.Total))}.";
         html.Append($"    <svg class=\"daymix\" viewBox=\"0 0 {width} {height}\" role=\"img\" aria-label=\"{Encode(summary)}\">\n");
         foreach (var tick in new[] { 0, max / 2, max })
         {
