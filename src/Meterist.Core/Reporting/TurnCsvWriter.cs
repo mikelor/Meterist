@@ -27,7 +27,7 @@ public static class TurnCsvWriter
     public static readonly IReadOnlyList<string> Header =
     [
         "time_utc", "trace_id", "user", "selection_mode", "requested_model", "audit_model", "answer_state", "run_label", "traced",
-        "calls", "input_tokens", "output_tokens", "duration_ms", "model_chain", "steps", "session_id", "prompt_chars", "prompt",
+        "calls", "input_tokens", "output_tokens", "cache_read_input_tokens", "reasoning_output_tokens", "duration_ms", "model_chain", "steps", "session_id", "prompt_chars", "prompt",
         "trace_link", "log_link",
     ];
 
@@ -55,6 +55,8 @@ public static class TurnCsvWriter
                 Number(turn.CallCount),
                 Number(turn.InputTokens),
                 Number(turn.OutputTokens),
+                turn.Traced ? turn.CacheReadInputTokens()?.ToString(CultureInfo.InvariantCulture) ?? string.Empty : string.Empty,
+                turn.Traced ? turn.ReasoningOutputTokens()?.ToString(CultureInfo.InvariantCulture) ?? string.Empty : string.Empty,
                 turn.DurationMs?.ToString(CultureInfo.InvariantCulture) ?? string.Empty,
                 turn.ModelChain(),
                 turn.StepList(),

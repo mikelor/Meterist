@@ -148,6 +148,8 @@ public static partial class GeminiTurnJoiner
                         DurationMs = step.DurationMs is { } sd && sd >= 0 ? sd : null,
                         InputTokens = NonNegative(step.InputTokens),
                         OutputTokens = NonNegative(step.OutputTokens),
+                        CacheReadInputTokens = NonNegative(step.CacheReadInputTokens),
+                        ReasoningOutputTokens = NonNegative(step.ReasoningOutputTokens),
                     });
 
                     if (step.Kind == TurnStepKind.GenerateContent)
@@ -337,7 +339,7 @@ public static partial class GeminiTurnJoiner
         return byTokens != 0 ? byTokens : string.CompareOrdinal(Names(a), Names(b));
 
         static long Tokens(TurnTrace t) => t.Steps.Sum(s => (s.InputTokens ?? 0) + (s.OutputTokens ?? 0));
-        static string Names(TurnTrace t) => string.Join('|', t.Steps.Select(s => s.Name));
+        static string Names(TurnTrace t) => string.Join('|', t.Steps.Select(s => $"{s.Name}:{s.CacheReadInputTokens}:{s.ReasoningOutputTokens}"));
     }
 
     private static string? Clamp(string? value, int max)

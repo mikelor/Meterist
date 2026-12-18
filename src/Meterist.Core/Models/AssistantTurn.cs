@@ -125,4 +125,16 @@ public sealed class AssistantTurnStep
 
     /// <summary>Set for a model call; null for other steps.</summary>
     public long? OutputTokens { get; init; }
+
+    /// <summary>
+    /// Input tokens the model call served from the vendor's cache (<c>gen_ai.usage.cache_read.input_tokens</c>), when the span reports it.
+    /// Null when it is not reported, which is not the same as 0. Whether it is part of <see cref="InputTokens"/> is not confirmed.
+    /// </summary>
+    public long? CacheReadInputTokens { get; init; }
+
+    /// <summary>
+    /// Output tokens the model spent on reasoning (<c>gen_ai.usage.reasoning.output_tokens</c>), when the span reports it. Null when it is
+    /// not reported. Whether it is part of <see cref="OutputTokens"/> is not confirmed.
+    /// </summary>
+    public long? ReasoningOutputTokens { get; init; }
 }

@@ -53,10 +53,10 @@ public class TurnCsvWriterTests
         var row = text.Split("\r\n")[1].Split(',');
         Assert.Equal(TurnCsvWriter.Header.Count, row.Length);
         Assert.Equal("2026-12-01T10:00:00.123Z", row[0]);
-        Assert.Equal(["trace-1", "ann@example.test", "Auto", string.Empty, "model-audit", "SUCCEEDED", "run-1", "true", "2", "300", "30", "9000"], row[1..13]);
-        Assert.Equal("model-a > model-b", row[13]);                                                            // ordered by step position, model calls only
-        Assert.Equal("GenerateContent:model-a | ExecuteTool:execute_tool lookup | GenerateContent:model-b", row[14]);
-        Assert.Equal(["sess-1", "16", "synthetic prompt", "https://x.test/t/trace-1", "https://x.test/l"], row[15..]);
+        Assert.Equal(["trace-1", "ann@example.test", "Auto", string.Empty, "model-audit", "SUCCEEDED", "run-1", "true", "2", "300", "30", string.Empty, string.Empty, "9000"], row[1..15]);
+        Assert.Equal("model-a > model-b", row[15]);                                                            // ordered by step position, model calls only
+        Assert.Equal("GenerateContent:model-a | ExecuteTool:execute_tool lookup | GenerateContent:model-b", row[16]);
+        Assert.Equal(["sess-1", "16", "synthetic prompt", "https://x.test/t/trace-1", "https://x.test/l"], row[17..]);
     }
 
     [Fact]
@@ -66,8 +66,8 @@ public class TurnCsvWriterTests
 
         var row = text.Split("\r\n")[1].Split(',');
         Assert.Equal("false", row[8]);
-        Assert.Equal([string.Empty, string.Empty, string.Empty, string.Empty], row[9..13]);
-        Assert.Equal(string.Empty, row[13]);   // no model chain
+        Assert.Equal([string.Empty, string.Empty, string.Empty, string.Empty, string.Empty, string.Empty], row[9..15]);
+        Assert.Equal(string.Empty, row[15]);   // no model chain
     }
 
     [Fact]
@@ -139,7 +139,7 @@ public class TurnCsvWriterTests
         var row = Write([odd]).Text.Split("\r\n")[1].Split(',');
 
         Assert.Equal(["3", "1234567", "8"], row[9..12]);
-        Assert.Equal("'-5", row[12]);   // a negative duration is not a plain count, so it is escaped like any other cell
+        Assert.Equal("'-5", row[14]);   // a negative duration is not a plain count, so it is escaped like any other cell
     }
 
     [Fact]

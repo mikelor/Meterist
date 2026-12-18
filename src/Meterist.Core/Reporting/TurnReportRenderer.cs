@@ -212,7 +212,7 @@ public static class TurnReportRenderer
         html.Append($"              <td>{Encode(turn.AuditModel ?? "-")}{(turn.RequestedModel is { } req ? $"<br><span class=\"muted-dash\">asked for {Encode(req)}</span>" : string.Empty)}</td>\n");
         html.Append($"              <td class=\"chain\">{Chain(turn)}</td>\n");
         html.Append(turn.Traced
-            ? $"              <td class=\"figure tabular\">{turn.InputTokens.ToString("N0", Culture)} / {turn.OutputTokens.ToString("N0", Culture)}</td>\n"
+            ? $"              <td class=\"figure tabular\">{turn.InputTokens.ToString("N0", Culture)} / {turn.OutputTokens.ToString("N0", Culture)}{ExtraTokens(turn)}</td>\n"
             : "              <td class=\"figure\">-</td>\n");
         html.Append($"              <td class=\"figure tabular\">{(turn.DurationMs is { } ms ? (ms / 1000.0).ToString("0.0", Culture) : "-")}</td>\n");
         html.Append($"              <td>{Encode(turn.AnswerState ?? "-")}</td>\n");
@@ -220,6 +220,40 @@ public static class TurnReportRenderer
         html.Append("              <td>").Append(PromptCell(turn, data.IncludePrompts)).Append("</td>\n");
         html.Append("              <td>").Append(Links(turn, data)).Append("</td>\n");
         html.Append("            </tr>\n");
+    }
+
+    // Cache-read and reasoning tokens are shown only when the trace reported them, and never added to or taken from the in / out figures,
+    // because whether they are already inside those is not confirmed.
+    private static string ExtraTokens(AssistantTurn turn)
+    {
+        var parts = new List<string>();
+        if (turn.CacheReadInputTokens() is { } cache)
+        {
+            parts.Add($"cached in {cache.ToString("N0", Culture)}");
+        }
+
+        if (turn.ReasoningOutputTokens() is { } reasoning)
+        {
+            parts.Add($"reasoning out {reasoning.ToString("N0", Culture)}");
+        }
+
+        return parts.Count == 0 ? string.Empty : $"<br><span class=\"muted-dash\">{string.Join(" · ", parts)}</span>";
+    }
+
+    private static string CallExtras(AssistantTurnStep step)
+    {
+        var text = string.Empty;
+        if (step.CacheReadInputTokens is { } cache)
+        {
+            text += $", cached {cache.ToString("N0", Culture)}";
+        }
+
+        if (step.ReasoningOutputTokens is { } reasoning)
+        {
+            text += $", reasoning {reasoning.ToString("N0", Culture)}";
+        }
+
+        return text;
     }
 
     private static string Chain(AssistantTurn turn)
@@ -234,7 +268,7 @@ public static class TurnReportRenderer
             ? "<span class=\"muted-dash\">no model call</span>"
             : string.Join(" &rarr; ", calls.Select(s =>
                 Encode(s.Name) + (s.InputTokens is { } i && s.OutputTokens is { } o
-                    ? $" <span class=\"muted-dash\">({i.ToString("N0", Culture)}/{o.ToString("N0", Culture)})</span>"
+                    ? $" <span class=\"muted-dash\">({i.ToString("N0", Culture)}/{o.ToString("N0", Culture)}{CallExtras(s)})</span>"
                     : string.Empty)));
 
         var others = turn.Steps.Where(s => s.Kind != TurnStepKind.GenerateContent).OrderBy(s => s.Ordinal).ToList();

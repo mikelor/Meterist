@@ -179,7 +179,9 @@ dotnet run --project src/Meterist.Cli -- turns export --tenant <your-tenant-id> 
 
 Both take `--since`/`--until` (UTC, the same forms as `turns pull`, any age because the turns are already stored; default the 24 hours
 before `--until`), `--user` and `--run-label` to narrow the turns. The export has one row per turn: time, trace id, user, mode, requested
-and logged model, answer state, run label, whether it was traced, calls, tokens, duration, the **model chain** (`model-a > model-b`, the
+and logged model, answer state, run label, whether it was traced, calls, input and output tokens, the **cache-read input tokens and reasoning output
+tokens** (summed over the calls; blank when the trace did not report them, which is not 0, and kept apart from the in and out figures because
+whether they are already inside those is not confirmed), duration, the **model chain** (`model-a > model-b`, the
 models that ran in order), every step, the session id, the prompt length, the **prompt text where it was stored**, and links to the raw
 trace and log entry in Google's console. A turn with no trace has blank calls and tokens (unknown, not zero). It writes to
 `artifacts/evaluation/turns-<tenant>-<date and time>.csv` by default (its own folder under the git-ignored `artifacts/`, so it is not sent with the client reports beside it), which is relative to the folder you run the command from (git ignores `artifacts/` only when that is the repository root, so give `--out` a path

@@ -69,6 +69,51 @@ public class GeminiTraceTests
         Response.Create().WithStatusCode(200).WithHeader("Content-Type", "application/json").WithBody(body);
 
     [Fact]
+    public async Task Read_CacheReadAndReasoningTokens_AreReadWhenTheSpanCarriesThem_AndNullWhenItDoesNot()
+    {
+        using var server = WireMockServer.Start();
+        Respond(server, Page(Trace(
+            "trace-1",
+            Span("AssistantService/StreamAssist", "2026-12-01T10:00:00.000000Z", "2026-12-01T10:00:09.000000Z"),
+            Span("generate_content model-a", "2026-12-01T10:00:01.000000Z", "2026-12-01T10:00:02.000000Z",
+                $"\"gen_ai.request.model\": \"model-a\", \"gen_ai.usage.input_tokens\": \"1200\", \"gen_ai.usage.output_tokens\": \"80\", "
+                + "\"gen_ai.usage.cache_read.input_tokens\": \"900\", \"gen_ai.usage.reasoning.output_tokens\": 30, "
+                + $"\"cloud.resource.id\": \"{Resource("app-1")}\""),
+            Span("generate_content model-a", "2026-12-01T10:00:05.000000Z", "2026-12-01T10:00:06.000000Z",
+                $"\"gen_ai.request.model\": \"model-a\", \"gen_ai.usage.input_tokens\": \"2000\", \"gen_ai.usage.output_tokens\": \"300\", "
+                + $"\"cloud.resource.id\": \"{Resource("app-1")}\""))));
+
+        var result = await Repository(server).ListTurnTracesAsync(Credential(), From, To, TestContext.Current.CancellationToken);
+
+        var steps = Assert.Single(result.Traces).Steps;
+        Assert.Equal((900L, 30L), (steps[0].CacheReadInputTokens, steps[0].ReasoningOutputTokens));
+        Assert.Equal((1200L, 80L), (steps[0].InputTokens, steps[0].OutputTokens));   // untouched by them
+        Assert.Null(steps[1].CacheReadInputTokens);                                  // not reported is null, not 0
+        Assert.Null(steps[1].ReasoningOutputTokens);
+    }
+
+    [Theory]
+    [InlineData("\"-5\"")]
+    [InlineData("\"1.5\"")]
+    [InlineData("\"many\"")]
+    [InlineData("true")]
+    public async Task Read_ACacheOrReasoningLabelThatIsNotAWholeCount_IsNull_NeverGuessed(string raw)
+    {
+        using var server = WireMockServer.Start();
+        Respond(server, Page(Trace(
+            "trace-1",
+            Span("generate_content model-a", "2026-12-01T10:00:01.000000Z", "2026-12-01T10:00:02.000000Z",
+                $"\"gen_ai.request.model\": \"model-a\", \"gen_ai.usage.cache_read.input_tokens\": {raw}, \"gen_ai.usage.reasoning.output_tokens\": {raw}, "
+                + $"\"cloud.resource.id\": \"{Resource("app-1")}\""))));
+
+        var result = await Repository(server).ListTurnTracesAsync(Credential(), From, To, TestContext.Current.CancellationToken);
+
+        var step = Assert.Single(Assert.Single(result.Traces).Steps);
+        Assert.Null(step.CacheReadInputTokens);
+        Assert.Null(step.ReasoningOutputTokens);
+    }
+
+    [Fact]
     public async Task Read_SendsTheWindowViewFilterAndBearerToken()
     {
         using var server = WireMockServer.Start();

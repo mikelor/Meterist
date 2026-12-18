@@ -22,6 +22,12 @@ public sealed class TraceStep
 
     /// <summary>For a model call: <c>gen_ai.usage.output_tokens</c>, or null when the span does not carry it.</summary>
     public long? OutputTokens { get; init; }
+
+    /// <summary>For a model call: <c>gen_ai.usage.cache_read.input_tokens</c>, or null when the span does not carry it (the spike saw it in the log, not on spans).</summary>
+    public long? CacheReadInputTokens { get; init; }
+
+    /// <summary>For a model call: <c>gen_ai.usage.reasoning.output_tokens</c>, or null when the span does not carry it (the spike saw it in the log, not on spans).</summary>
+    public long? ReasoningOutputTokens { get; init; }
 }
 
 /// <summary>One trace, reduced to what turn capture needs. Its steps are in the order they started.</summary>

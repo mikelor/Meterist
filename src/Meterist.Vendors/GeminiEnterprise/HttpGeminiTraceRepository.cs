@@ -271,6 +271,8 @@ public sealed partial class HttpGeminiTraceRepository : IGeminiTraceRepository
             .ThenBy(s => s.Step.DurationMs ?? -1)
             .ThenBy(s => s.Step.InputTokens ?? -1)
             .ThenBy(s => s.Step.OutputTokens ?? -1)
+            .ThenBy(s => s.Step.CacheReadInputTokens ?? -1)
+            .ThenBy(s => s.Step.ReasoningOutputTokens ?? -1)
             .ThenBy(s => s.Index)
             .Select(s => s.Step)
             .ToList();
@@ -303,6 +305,8 @@ public sealed partial class HttpGeminiTraceRepository : IGeminiTraceRepository
                 DurationMs = duration,
                 InputTokens = LabelCount(span, "gen_ai.usage.input_tokens"),
                 OutputTokens = LabelCount(span, "gen_ai.usage.output_tokens"),
+                CacheReadInputTokens = LabelCount(span, "gen_ai.usage.cache_read.input_tokens"),
+                ReasoningOutputTokens = LabelCount(span, "gen_ai.usage.reasoning.output_tokens"),
             };
         }
 

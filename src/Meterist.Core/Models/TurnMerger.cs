@@ -106,7 +106,8 @@ public static class TurnMerger
             var x = a[i];
             var y = b[i];
             if (x.Ordinal != y.Ordinal || x.Kind != y.Kind || x.Name != y.Name || x.StartedAt != y.StartedAt
-                || x.DurationMs != y.DurationMs || x.InputTokens != y.InputTokens || x.OutputTokens != y.OutputTokens)
+                || x.DurationMs != y.DurationMs || x.InputTokens != y.InputTokens || x.OutputTokens != y.OutputTokens
+                || x.CacheReadInputTokens != y.CacheReadInputTokens || x.ReasoningOutputTokens != y.ReasoningOutputTokens)
             {
                 return false;
             }

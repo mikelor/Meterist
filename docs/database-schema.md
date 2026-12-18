@@ -9,7 +9,7 @@ to a server-based RDBMS once hosted).
 `20261120160643_AddUserDailyUsageRecords`, `20261120183237_AddDailySpendBreakdownRecords`,
 `20261120193404_AddMemberRosterRecords`, `20261121063137_AddMemberRosterIsScimManaged` and
 `20261121065711_AddActivitySummaryRecords` and `20261121071447_AddSpendLimitRecords`, `20261121165035_AddSpendLimitPriorPeriodSpend` and
-`20261121192631_AddUserActivityRecords` and `20261217053518_AddAssistantTurns`.
+`20261121192631_AddUserActivityRecords`, `20261217053518_AddAssistantTurns` and `20261218024337_AddStepCacheReasoningTokens`.
 
 This document is generated from the **live database schema**, not from the
 C# model or migration source alone — those can drift from what's actually on
@@ -326,6 +326,8 @@ the tables yet** (the Gemini source is later in the epic). **Personal data:** th
 | `StartedAt` | `TEXT` | Yes | UTC. |
 | `DurationMs` | `INTEGER` | Yes | |
 | `InputTokens`, `OutputTokens` | `INTEGER` | Yes | Set for a model call; null for other steps. |
+| `CacheReadInputTokens` | `INTEGER` | Yes | A model call's `gen_ai.usage.cache_read.input_tokens`, when the span reports it (added by `AddStepCacheReasoningTokens`). Null is not reported, which is not 0. Whether it is inside `InputTokens` is not confirmed. |
+| `ReasoningOutputTokens` | `INTEGER` | Yes | A model call's `gen_ai.usage.reasoning.output_tokens`, when the span reports it (same migration). Null is not reported. Whether it is inside `OutputTokens` is not confirmed. |
 
 **Natural keys / unique indexes:** `IX_AssistantTurns_TenantId_VendorId_TraceId` on `(TenantId, VendorId, TraceId)` and
 `IX_AssistantTurnSteps_TurnId_Ordinal` on `(TurnId, Ordinal)`, both **unique**. `IX_AssistantTurns_TenantId_VendorId_OccurredAt`
@@ -613,6 +615,6 @@ CREATE TABLE IF NOT EXISTS "AssistantTurnSteps" (
     "OutputTokens" INTEGER NULL,
     "TurnId" INTEGER NOT NULL,
     CONSTRAINT "FK_AssistantTurnSteps_AssistantTurns_TurnId" FOREIGN KEY ("TurnId") REFERENCES "AssistantTurns" ("Id") ON DELETE CASCADE
-);
+, "CacheReadInputTokens" INTEGER NULL, "ReasoningOutputTokens" INTEGER NULL);
 CREATE UNIQUE INDEX "IX_AssistantTurnSteps_TurnId_Ordinal" ON "AssistantTurnSteps" ("TurnId", "Ordinal");
 ```

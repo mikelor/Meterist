@@ -44,6 +44,22 @@ public class GeminiTurnJoinerTests
         GeminiTurnJoiner.Join("t1", Vendor, entries, traces, label);
 
     [Fact]
+    public void CacheReadAndReasoningTokens_ArePassedToTheSteps_NegativesAreDropped_AndTheTurnTotalsAreNotChanged()
+    {
+        var call = new TraceStep
+        {
+            Kind = TurnStepKind.GenerateContent, Name = "model-a", StartedAt = T0, DurationMs = 100, InputTokens = 1000, OutputTokens = 50,
+            CacheReadInputTokens = 700, ReasoningOutputTokens = -3,
+        };
+
+        var turn = Assert.Single(Join([Entry()], [Trace("trace-1", call)]).Turns);
+
+        Assert.Equal(700, turn.Steps[0].CacheReadInputTokens);
+        Assert.Null(turn.Steps[0].ReasoningOutputTokens);
+        Assert.Equal((1000L, 50L), (turn.InputTokens, turn.OutputTokens));
+    }
+
+    [Fact]
     public void ATracedTurn_TakesItsFactsFromTheEntryAndItsStepsAndTotalsFromTheTrace()
     {
         var result = Join(

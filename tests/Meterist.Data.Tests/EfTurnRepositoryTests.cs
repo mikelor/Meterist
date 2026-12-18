@@ -54,6 +54,32 @@ public class EfTurnRepositoryTests : IDisposable
         InputTokens = steps.Sum(s => s.InputTokens ?? 0), OutputTokens = steps.Sum(s => s.OutputTokens ?? 0), Steps = [.. steps],
     };
 
+    [Fact]
+    public async Task CacheReadAndReasoningTokens_RoundTrip_AndAReReadThatAddsThemUpdatesTheStoredTurn()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await _repository.UpsertAsync("t1", Vendor, [Turn(steps: [Call(0, "model-a", 100, 10), Call(1, "model-a", 200, 20)])], ct);
+
+        var richer = Turn(steps:
+        [
+            new AssistantTurnStep
+            {
+                Ordinal = 0, Kind = TurnStepKind.GenerateContent, Name = "model-a", StartedAt = T0, DurationMs = 100, InputTokens = 100, OutputTokens = 10,
+                CacheReadInputTokens = 60, ReasoningOutputTokens = 4,
+            },
+            Call(1, "model-a", 200, 20),
+        ]);
+        var result = await _repository.UpsertAsync("t1", Vendor, [richer], ct);
+
+        Assert.Equal(new TurnUpsertResult(0, 1, 0), result);
+        var stored = Assert.Single(await All());
+        Assert.Equal((60L, 4L), (stored.Steps[0].CacheReadInputTokens, stored.Steps[0].ReasoningOutputTokens));
+        Assert.Null(stored.Steps[1].CacheReadInputTokens);
+        Assert.Equal((300L, 30L), (stored.InputTokens, stored.OutputTokens));   // totals are still in and out only
+
+        Assert.Equal(new TurnUpsertResult(0, 0, 1), await _repository.UpsertAsync("t1", Vendor, [richer], ct));   // the same read again changes nothing
+    }
+
     private Task<IReadOnlyList<AssistantTurn>> All(string tenant = "t1") =>
         _repository.QueryAsync(new TurnQuery(tenant, Vendor), TestContext.Current.CancellationToken);
 

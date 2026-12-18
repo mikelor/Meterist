@@ -15,7 +15,7 @@ partial class MeteristDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261217053518_AddAssistantTurns";
+    public override string LastMigrationId => "20261218024337_AddStepCacheReasoningTokens";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -184,6 +184,9 @@ partial class MeteristDbContextModelSnapshot : ModelSnapshot
                     .ValueGeneratedOnAdd()
                     .HasColumnType("INTEGER");
 
+                b.Property<long?>("CacheReadInputTokens")
+                    .HasColumnType("INTEGER");
+
                 b.Property<long?>("DurationMs")
                     .HasColumnType("INTEGER");
 
@@ -204,6 +207,9 @@ partial class MeteristDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("INTEGER");
 
                 b.Property<long?>("OutputTokens")
+                    .HasColumnType("INTEGER");
+
+                b.Property<long?>("ReasoningOutputTokens")
                     .HasColumnType("INTEGER");
 
                 b.Property<DateTime?>("StartedAt")

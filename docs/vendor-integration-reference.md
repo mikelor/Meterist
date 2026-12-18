@@ -1010,6 +1010,14 @@ has the labels `gen_ai.request.model`, `gen_ai.usage.input_tokens`, `gen_ai.usag
 client-side). Span labels can contain raw control characters, which must be cleaned before JSON parsing; the v1 `spanId`
 is decimal.
 
+**Cache-read and reasoning tokens (read since 2026-12-18, presence on spans unverified).** The spike found
+`gen_ai.usage.cache_read.input_tokens` and `gen_ai.usage.reasoning.output_tokens` on the `gen_ai` **log** entries (64 and 24 of 100
+sampled), not in its list of span labels. Meterist now also reads both from the `generate_content` span, as an optional whole count
+(null when the label is absent or not a whole non-negative number), stores them per call, and shows them in the evaluator report and
+CSV apart from the in and out figures. If real spans do not carry them they stay null and nothing else changes; whether they do, and
+whether `output_tokens` already includes reasoning tokens and `input_tokens` the cached ones, are open (the issue #131 spike).
+Other token-adjacent labels seen on spans, not read: `gen_ai.response.finish_reasons`, `gen_ai.conversation.id`, `gen_ai.operation.name`.
+
 **Join and quirks.** The trace ID joins the audit entry, the (unread) `gen_ai` log and the spans. On one Auto turn the
 audit entry's model (`gemini-3.6-flash`) differed from its spans' `gen_ai.request.model` (`gemini-3.5-flash`), so
 Meterist will keep both and overwrite neither. One 24-hour sample on a test tenant had 36 turns, 141 model calls and about

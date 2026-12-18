@@ -59,7 +59,7 @@ internal static class ModelUsageTables
             html.Append($"{summary.TurnsWithSeveralModels.ToString("N0", Culture)} traced turn(s) called more than one model, and in {summary.LoggedModelNotAmongRan.ToString("N0", Culture)} the model the log recorded was not one that ran. ");
         }
 
-        html.Append("Tokens are the counts on the model-call spans (no cache or reasoning tokens). This is evaluation data, not billing: it carries no price.</p>\n");
+        html.Append("Tokens are the input and output counts on the model-call spans; cache-read and reasoning tokens, where a span reports them, are not part of these figures. This is evaluation data, not billing: it carries no price.</p>\n");
     }
 
     private static string Label(TurnSelectionMode mode) => mode switch
