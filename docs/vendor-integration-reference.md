@@ -1010,6 +1010,18 @@ has the labels `gen_ai.request.model`, `gen_ai.usage.input_tokens`, `gen_ai.usag
 client-side). Span labels can contain raw control characters, which must be cleaned before JSON parsing; the v1 `spanId`
 is decimal.
 
+**What the audit entry's model field is (checked by hand on one turn, 2026-12-18).** The `StreamAssist` entry's `response` holds `agentInfo`
+(on the checked turn only `coreAssistant: true`, so no specialized-agent handoff), `answer`, `assistToken`, `dataSourceInfo` and `modelInfo`; the request holds
+`agentsSpec`, `name` and `query`. `modelInfo` held only `model` and `modelSelectionMode` (no `requestedModel` on an Auto turn). Google's usage-audit-log
+page defines `model_info.model` as "the model that the assistant ran for the turn", says a specialized-agent handoff is not reported by it, and says
+nothing about what the value is in Auto mode or how the log relates to traces. For the checked turn the trace had exactly four spans and one model call,
+on a different model, 5.5 seconds and 67 output tokens inside a 102-second turn whose answer was thousands of tokens, and the audit entry's own
+timestamp was the trace's start plus its length (the log is written when the turn ends). Across one tenant's 30-day sample of Auto turns the audit-log
+model agreed with the traced model every time it named one of two models but in about a quarter of the turns where it named the third, and those
+disagreeing turns had far fewer output tokens and a smaller share of their time in recorded calls (a median of about a third against about three quarters).
+Consistent with the answer being written by a model call the trace does not record, or with the audit-log value being a default label; **not
+established**. The reports therefore call the two "audit-log model" and "models in recorded calls".
+
 **Live check of the span labels (2026-12-18, a test tenant, label names only, 5 traces).** A `generate_content` span carries
 `cloud.account.id`, `cloud.platform`, `cloud.provider`, `cloud.region`, `cloud.resource.id`, `gcp.project_id`,
 `gemini_enterprise.assist_token`, `gen_ai.conversation.id`, `gen_ai.operation.name`, `gen_ai.request.model`,
