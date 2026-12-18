@@ -412,6 +412,8 @@ public class TurnDashboardTests
         Assert.DoesNotContain("no trace<", html);
         Assert.DoesNotContain("(no trace)", html);
         Assert.DoesNotContain("With a trace", html);
+        Assert.Contains("Only turns with model-call data are counted.", html);   // the note under the model profile
+        Assert.DoesNotContain("Only turns with a trace", html);
     }
 
     [Fact]
