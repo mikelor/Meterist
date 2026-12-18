@@ -60,7 +60,7 @@ public class GeminiTraceTests
         $$"""{ "traces": [ {{traces}} ]{{(next is null ? "" : $", \"nextPageToken\": \"{next}\"")}} }""";
 
     private static HttpGeminiTraceRepository Repository(WireMockServer server, ILogger<HttpGeminiTraceRepository>? logger = null) =>
-        new(new HttpClient { BaseAddress = new Uri(server.Url + "/") }, new FakeToken(), logger ?? new ListLogger());
+        new(new HttpClient { BaseAddress = new Uri(server.Url + "/") }, new FakeToken(), logger ?? new ListLogger(), GeminiReadPacing.None);
 
     private static void Respond(WireMockServer server, string body) =>
         server.Given(Request.Create().WithPath("/v1/projects/proj-1/traces").UsingGet()).RespondWith(Json(body));
@@ -372,8 +372,10 @@ public class GeminiTraceTests
         using var server = WireMockServer.Start();
         server.Given(Request.Create().WithPath("/v1/projects/proj-1/traces").UsingGet()).RespondWith(Response.Create().WithStatusCode(429));
 
-        await Assert.ThrowsAsync<HttpRequestException>(
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(
             () => Repository(server).ListTurnTracesAsync(Credential(), From, To, TestContext.Current.CancellationToken));
+
+        Assert.Contains("429", error.Message);
     }
 
     [Fact]

@@ -1037,9 +1037,20 @@ repeated or blank token, an unreadable body or any error status rather than retu
 `response.answer.name`'s `/sessions/<id>` segment, which is unverified) and the prompt only when `PromptCapture` is on; it never
 reads `serviceTextReply`. An entry without a usable trace ID or time is counted and skipped; with capture on, the placeholder
 `<elided>` (exactly) sets a flag, and an entry with no text at all is a null prompt, not flagged. Retries and timeouts come from the
-standard resilience handler in ServiceDefaults; whether its retry honours a 429's `Retry-After` is **unverified**, and so is whether
-Cloud Logging's `fields` partial-response parameter could keep `serviceTextReply` off the wire (to look at in issue #131). It has
-not run against a live project.
+standard resilience handler in ServiceDefaults, and on top of that the read paces itself (see **Request quota** below). Whether
+Cloud Logging's `fields` partial-response parameter could keep `serviceTextReply` off the wire is **unverified** (to look at in issue #131).
+A one-day window was read live (2026-12-17) with the join to traces and no problems.
+
+**Request quota (found on the first live 30-day pull, 2026-12-17).** Reading a 30-day window of a sparsely logged app took more than 64
+pages in a row (Cloud Logging often returns short pages that still carry a `nextPageToken`), and page 65 was refused with **HTTP 429**;
+the standard handler's three quick retries failed too, so the pull stopped and stored nothing. This is probably Cloud Logging's
+per-minute read quota (about 60 requests a minute per project by default, as remembered; **not confirmed** against Google's
+quota page or the project's quota console). So `GeminiReadPacing` spaces the requests of a read (1.5 seconds between Cloud Logging
+pages, 0.5 between Cloud Trace pages) and, on a 429, waits for the response's `Retry-After` (a number of seconds or a date; at most
+2 minutes) or, when it names no time, 65 seconds, then asks for the same page again, up to 5 times per page before it gives up with a
+message that nothing was stored. Whether Google sends `Retry-After` on these 429s is unobserved. The standard handler still
+makes its own quick retries first, which cost a few more requests against the quota each time it is hit; they are not disabled. A
+30-day pull is now slow by design (a minute or two for the log alone).
 
 **The Trace read client (issue #124).** `HttpGeminiTraceRepository` GETs `https://cloudtrace.googleapis.com/v1/projects/<project>/traces`
 with `view=COMPLETE`, `pageSize=100`, `filter=span:generate_content`, the window as `startTime` and `endTime` (UTC, at most 30
@@ -1052,8 +1063,8 @@ and `execute_tool`, `invoke_connector` and `DiscoverySearchService/Search` spans
 span name. The root and `invoke_agent` spans only frame the turn and are not steps, and spans this version does not recognise are dropped (the `Other` step kind is reserved); no span end or span id is kept. Trace IDs must be plain ids (at most 128 of letters, digits and `_ . : -`) or the trace is skipped and counted. Cloud Trace treats `startTime` and `endTime` as inclusive and matches overlapping traces, so a trace can recur across windows; the reader returns each once and the store upserts by trace ID. A page of 100 complete traces may be slow; whether it fits the standard resilience handler's attempt timeout is untested. No other label is read, except `cloud.resource.id`,
 which is used only to drop traces of another app in the project (a trace that names no app is kept for the join to decide). The
 `X-Goog-User-Project` header the spike sent is not sent: it was for a person's credentials, and a service account in the project does
-not need it. Quota and retry behaviour are the standard resilience handler's and unverified, as for the audit-log client. It has not run
-against a live project.
+not need it. The Cloud Trace read is paced and waits out a 429 the same way as the audit-log read (see **Request quota** above); its own
+quota is not known. A one-day window was read live (2026-12-17): six traces for six log entries, all joined.
 
 **The join (issue #125).** `GeminiTurnJoiner.Join` is a pure function from audit entries and traces to the turns to store, and gives the same
 turns for the same inputs in any order. It is an **inner join on the audit log**: an entry with no trace is stored as an **untraced** turn (calls,
