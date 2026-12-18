@@ -102,6 +102,13 @@ $credential | ConvertTo-Json | Set-Content -Path "C:\path\to\gemini-credential.j
 dotnet run --project src/Meterist.Cli -- credentials set --tenant <your-tenant-id> --vendor gemini-enterprise --from-file "C:\path\to\gemini-credential.json"
 ```
 
+`credentials set` checks a Gemini credential before storing it and refuses (printing `Not stored.` and the reason, never a value) when the file
+is empty or not valid JSON (it names the line and column), is missing or has a blank required field, has a field of the wrong type (for example
+`"PromptCapture": "true"` in quotes, which must be `true` or `false`), holds a `ServiceAccountJson` that is a path or a nested object and not
+the text of the key file, or has an `AppId` or project id with characters Google does not allow. It stores the credential and prints a yellow
+`Note:` for things that are probably not what you meant: a misspelt field name (ignored), a location other than `global`, `us` or `eu`, an app with no
+project, and `PromptCapture` on (which stores prompt text, test tenants only). A credential stored before this check is not re-checked.
+
 **Optional: the licence roster (who holds a Gemini licence).** The roster reads Google's Discovery Engine user licence list,
 which is a different API from the billing export and may be in a different project. To turn it on, add up to three more
 fields to the credential before storing it; a credential without `DiscoveryEngineProjectId` keeps working for billing and the

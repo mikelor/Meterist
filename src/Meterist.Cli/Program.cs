@@ -216,11 +216,29 @@ static Command BuildCredentialsCommand(IHost host)
             return 1;
         }
 
+        IReadOnlyList<string> credentialWarnings = [];
+        if (vendor.Id == VendorCatalog.GeminiEnterprise.Id)
+        {
+            var check = GeminiCredentialCheck.Check(credential);
+            if (!check.IsValid)
+            {
+                AnsiConsole.MarkupLineInterpolated($"[red]Not stored.[/] {check.Error}");
+                return 1;
+            }
+
+            credentialWarnings = check.Warnings;
+        }
+
         using var scope = host.Services.CreateScope();
         var secretStore = scope.ServiceProvider.GetRequiredService<ISecretStore>();
         await secretStore.SetCredentialAsync(tenantId, vendor.Id, credential, cancellationToken);
 
         AnsiConsole.MarkupLine($"[green]Stored credential for tenant '{tenantId}', vendor '{vendor.DisplayName}'.[/]");
+        foreach (var warning in credentialWarnings)
+        {
+            AnsiConsole.MarkupLineInterpolated($"[yellow]Note:[/] {warning}");
+        }
+
         return 0;
     });
 
