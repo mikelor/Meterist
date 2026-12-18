@@ -555,9 +555,10 @@ internal static class TurnsCommand
         AnsiConsole.MarkupLine(
             $"[bold]Meterist[/] — turns for [yellow]{Markup.Escape(tenantId)}[/] / {Markup.Escape(vendor.DisplayName)}, "
             + $"{Utc(outcome.Since)} to {Utc(outcome.Until)} UTC" + (dryRun ? " [grey](dry run: nothing written)[/]" : string.Empty));
-        AnsiConsole.MarkupLine($"  Read {count} turn(s): {traced} with a trace, {fetch.UntracedTurns} without.");
+        AnsiConsole.MarkupLine($"  Read {count} turn(s): {traced} with model-call data, {fetch.UntracedTurns} without.");
 
         var notes = new List<string>();
+        if (fetch.UntracedTurns > 0) notes.Add($"the {fetch.UntracedTurns} without have a log entry (user, mode, model) but no trace with a model-call span was found for them, so their calls and tokens are unknown and shown blank, never as 0");
         if (fetch.UnmatchedTraces > 0) notes.Add($"{fetch.UnmatchedTraces} trace(s) with no turn in the window were ignored");
         if (fetch.DuplicateEntries > 0) notes.Add($"{fetch.DuplicateEntries} repeated log entr{(fetch.DuplicateEntries == 1 ? "y was" : "ies were")} combined");
         if (fetch.SkippedEntries > 0) notes.Add($"{fetch.SkippedEntries} entr{(fetch.SkippedEntries == 1 ? "y" : "ies")} could not be used");
@@ -634,7 +635,7 @@ internal static class TurnsCommand
                 Markup.Escape(turn.UserId),
                 Markup.Escape(turn.SelectionMode.ToString()),
                 Markup.Escape(turn.AuditModel ?? "-"),
-                turn.Traced ? Markup.Escape(turn.ModelChain() is { Length: > 0 } chain ? chain : "-") : "[grey]no trace[/]",
+                turn.Traced ? Markup.Escape(turn.ModelChain() is { Length: > 0 } chain ? chain : "-") : "[grey]no model-call data[/]",
                 turn.Traced ? turn.CallCount.ToString(CultureInfo.InvariantCulture) : "-",
                 turn.Traced ? $"{turn.InputTokens.ToString("N0", CultureInfo.InvariantCulture)} / {turn.OutputTokens.ToString("N0", CultureInfo.InvariantCulture)}" : "-",
                 turn.DurationMs is { } ms ? (ms / 1000.0).ToString("0.0", CultureInfo.InvariantCulture) : "-",
@@ -644,7 +645,7 @@ internal static class TurnsCommand
         AnsiConsole.Write(table);
         AnsiConsole.MarkupLine(
             $"  {turns.Count} turn(s)" + (shown.Count < turns.Count ? $", showing the newest {shown.Count}" : string.Empty)
-            + $"; {turns.Count(t => !t.Traced)} without a trace (calls and tokens unknown). Prompt text is never shown here: use turns export.");
+            + $"; {turns.Count(t => !t.Traced)} with no model-call data (calls and tokens unknown). Prompt text is never shown here: use turns export.");
     }
 
     private static string SafeFileName(string value) =>

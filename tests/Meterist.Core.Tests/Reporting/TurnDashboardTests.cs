@@ -398,6 +398,23 @@ public class TurnDashboardTests
     }
 
     [Fact]
+    public void ATurnWithNoModelCallSpan_IsLabelledNoModelCallData_NotNoTrace_EverywhereItIsShown()
+    {
+        var html = TurnReportRenderer.Render(Data(
+            Turn("t-1", "model-a", steps: [Call(0, "model-a", 0, 1)]),
+            Turn("t-2", "model-a")));
+
+        Assert.Equal("(no model-call data)", TurnDashboard.NoTrace);
+        Assert.Contains("With model-call data", html);                              // the tile
+        Assert.Contains("1 without (calls and tokens unknown)", html);
+        Assert.Contains("<option value=\"(no model-call data)\">", html);            // the model filter
+        Assert.Contains("<span class=\"muted-dash\">no model-call data</span>", html);   // the cell
+        Assert.DoesNotContain("no trace<", html);
+        Assert.DoesNotContain("(no trace)", html);
+        Assert.DoesNotContain("With a trace", html);
+    }
+
+    [Fact]
     public void AReportWithNoTurns_HasNoDashboard_NoFilterBar_AndNoScript()
     {
         var html = TurnReportRenderer.Render(Data());

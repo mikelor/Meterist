@@ -107,7 +107,7 @@ public sealed class TurnPullService
         var warnings = new List<string>(fetch.Warnings);
         if (turns.Count > 0 && fetch.UntracedTurns == turns.Count)
         {
-            warnings.Add("None of the turns had a trace, so their model calls and tokens are unknown. Traces may be sampled or may not have arrived yet.");
+            warnings.Add("None of the turns had model-call data, so their calls and tokens are unknown. Cloud Trace may hold no model-call span for them (traces can be sampled, may not have arrived yet, or may carry no model call).");
         }
 
         return new TurnPullOutcome

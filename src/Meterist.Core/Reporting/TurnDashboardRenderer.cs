@@ -41,7 +41,7 @@ public static class TurnDashboardRenderer
             html, "Auto turns that ran a different model than logged",
             k.ComparableAutoTurns == 0 ? "-" : Percent(k.AutoTurnsThatDiffered, k.ComparableAutoTurns),
             k.ComparableAutoTurns == 0 ? "no comparable Auto turns" : $"{Number(k.AutoTurnsThatDiffered)} of {Number(k.ComparableAutoTurns)} that ran one model");
-        Tile(html, "With a trace", Percent(k.Traced, k.Turns), $"{Number(k.Turns - k.Traced)} without (calls and tokens unknown)");
+        Tile(html, "With model-call data", Percent(k.Traced, k.Turns), $"{Number(k.Turns - k.Traced)} without (calls and tokens unknown)");
         Tile(html, "Turn time (median)", Seconds(k.MedianTurnSeconds), k.P95TurnSeconds is { } p95 ? $"slowest 5% over {Seconds(p95)}" : "no durations");
         Tile(
             html, "Model calls per turn", k.AverageCallsPerTurn is { } calls ? calls.ToString("0.0", Culture) : "-",
@@ -100,7 +100,7 @@ public static class TurnDashboardRenderer
             html.Append("    <p class=\"small-note\">");
         }
 
-        html.Append("<span class=\"swatch swatch-match\"></span> same model · <span class=\"swatch swatch-differ\"></span> a different model · <span class=\"swatch swatch-mixed\"></span> several models, no model call or no trace. The shade is the share of that row.</p>\n");
+        html.Append("<span class=\"swatch swatch-match\"></span> same model · <span class=\"swatch swatch-differ\"></span> a different model · <span class=\"swatch swatch-mixed\"></span> several models, no model call or no model-call data. The shade is the share of that row.</p>\n");
     }
 
     private static string CellKind(string row, string column) =>

@@ -1067,8 +1067,16 @@ the 65-second default).
 the 1.5-second spacing and **no 429**, so that spacing holds for Cloud Logging. The Cloud Trace read at 0.5 seconds hit 429 at pages 21,
 53 and 70 (page 21 twice), each a 65-second wait, then finished; the quick retries of the standard handler succeeded on some pages.
 So Cloud Trace's limit is lower than Cloud Logging's and the gap was widened to 2 seconds. About 98% of the turns joined to a
-trace and about 2% were stored untraced (cause unconfirmed: trace sampling or traces not yet arrived; issue #131), and two traces
-with no turn in the window were ignored. The standard handler still
+trace and about 2% were stored as having no model-call data (cause then unconfirmed), and two traces
+with no turn in the window were ignored.
+
+**What "no model-call data" means (checked on a second tenant, 2026-12-18).** Every one of that tenant's 168 turns in 30 days had a trace in Cloud
+Trace; 5 of them (about 3%, all in the first two days of data, four of them Explicit turns on one model) had a trace **with no `generate_content` span**,
+which is the only place token counts live, and all 5 answered successfully. Meterist's trace read filters on `span:generate_content`, so it never
+returned those traces, and the turns were stored with unknown calls and tokens. So "untraced" meant "no trace with a model-call span", not
+"Google recorded no trace"; reports and the console now say **no model-call data**. Whether the other tenant's untraced turns are the same is
+likely but unchecked, and the cause (an instrumentation gap early in the data, or turns that make no model call) is unconfirmed. Reading such
+traces would need a different filter (for example on the root span), which would also give their duration and non-model steps; that is not done. The standard handler still
 makes its own quick retries first, which cost a few more requests against the quota each time it is hit; they are not disabled. A
 30-day pull is now slow by design (a minute or two for the log alone).
 
@@ -1087,7 +1095,7 @@ not need it. The Cloud Trace read is paced and waits out a 429 the same way as t
 quota is not known. A one-day window was read live (2026-12-17): six traces for six log entries, all joined.
 
 **The join (issue #125).** `GeminiTurnJoiner.Join` is a pure function from audit entries and traces to the turns to store, and gives the same
-turns for the same inputs in any order. It is an **inner join on the audit log**: an entry with no trace is stored as an **untraced** turn (calls,
+turns for the same inputs in any order. It is an **inner join on the audit log**: an entry with no trace (that has a model-call span) is stored as an **untraced** turn, shown as "no model-call data" (calls,
 tokens and steps unknown, not zero), and a trace with no audit entry is counted and never stored, which is what keeps another app's turns out when
 a trace names no app. Trace IDs are lowercased, so one turn is one key however a source cased it. Several entries for one trace are combined field
 by field (the earliest time, the first usable value of each field, the more complete entries first); of several traces for one ID the one with more

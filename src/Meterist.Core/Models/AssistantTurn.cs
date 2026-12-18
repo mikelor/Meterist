@@ -101,7 +101,11 @@ public sealed class AssistantTurn
 
     public long OutputTokens { get; init; }
 
-    /// <summary>True when a trace was found for the turn. When false, the call count, tokens and steps are unknown, not zero.</summary>
+    /// <summary>
+    /// True when a trace with at least one model-call (<c>generate_content</c>) span was found for the turn, which is the only place token counts live.
+    /// False does not mean the vendor has no trace for the turn: a live check found turns whose trace exists but holds no model-call span (a few, at the start
+    /// of one tenant's data), and the read only asks for traces that have one. When false, the call count, tokens and steps are unknown, not zero.
+    /// </summary>
     public bool Traced { get; init; }
 
     /// <summary>A free-text label an evaluator sets for a run of prompts (for example one benchmark session).</summary>

@@ -53,7 +53,7 @@ public sealed record DayMixRow(DateOnly Day, IReadOnlyDictionary<string, int> Co
 /// </summary>
 public sealed class TurnDashboard
 {
-    public const string NoTrace = "(no trace)";
+    public const string NoTrace = "(no model-call data)";
     public const string NoModelCall = "(no model call)";
     public const string SeveralModels = "several models";
     public const string OtherLabel = "(other)";
