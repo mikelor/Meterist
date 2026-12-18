@@ -18,6 +18,9 @@ using Spectre.Console;
 /// </summary>
 internal static class TurnsCommand
 {
+    /// <summary>A report with more turns than this prints a hint to use a narrower window; the file is large and slow to open.</summary>
+    private const int LargeReportTurns = 3000;
+
     private const string DefaultVendor = "gemini-enterprise";
 
     public static Command Build(IHost host)
@@ -417,6 +420,13 @@ internal static class TurnsCommand
                 AnsiConsole.MarkupLine(
                     $"  [yellow]The report holds user identities{(withPrompts > 0 ? $" and the prompt text of {withPrompts} turn(s)" : string.Empty)}: keep it out of "
                     + $"anything you commit or share.[/]{Markup.Escape(linksNote)}");
+                if (turns.Count > LargeReportTurns)
+                {
+                    AnsiConsole.MarkupLine(
+                        $"  [yellow]This report has {turns.Count:N0} turns, so the file is large and slow to open. A shorter --since/--until window, --user or --run-label makes a smaller one; "
+                        + "the dashboard at the top still covers every turn in the file.[/]");
+                }
+
                 return 0;
             }
             catch (InvalidOperationException ex)

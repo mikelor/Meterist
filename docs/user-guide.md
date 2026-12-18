@@ -196,6 +196,19 @@ characters (a bullet `- like this`) shows with a leading `'`, so strip it when m
 dotnet run --project src/Meterist.Cli -- turns report --tenant <your-tenant-id> --run-label "benchmark-session-1" --out artifacts/evaluation/benchmark-session-1.html
 ```
 
+The report opens with a **dashboard** that covers every turn in the file (the filters below do not change it): tiles for the turn count, how many
+were Auto, how many Auto turns ran a different model than the log recorded, how many had a trace, the median and slowest 5% turn time and the
+calls per turn; a **grid of the model the log recorded (rows) against the model that ran (columns)** for Auto turns, and of the model asked for
+against the model that ran for Explicit turns (the shade is the share of the row; same model, a different model, and not comparable are
+three different colours); a **profile of each model** (turns, calls, median and slowest 5% call length, average input and output tokens per call);
+and a **column chart of turns per day by the model that ran**, with a table view of the same numbers. Above the turns is a **filter bar**
+(search over the prompt, model, user and run; user, model that ran, mode, state and run; and "only turns that ran a different model than logged")
+and a **From and To date range** (UTC calendar days, both included, limited to the days the report covers) that shows how many turns match and opens the groups that have matches, and each day's table can be sorted by time, tokens or seconds. The arrow at
+the start of each turn opens its **timeline**: a bar for each step (model calls, tools, connectors, searches) from when it started, relative to the
+start of the turn, with its length and, for a model call, its tokens and how it ended. The filters, sorting and timelines use a small script that
+is inside the file: nothing is fetched, nothing is stored, and no prompt or name is ever put into the page as markup. A report of more than about
+3,000 turns is large and slow to open, and the command says so; a shorter window, `--user` or `--run-label` makes a smaller file.
+
 The turns are **grouped by user, then by day (UTC)**, oldest first within a day, under a user index at the top that links to each group
 (with more than 500 turns the groups start collapsed; click a user to open it). For each turn it shows the UTC time, the mode (Auto or Explicit), the model the log recorded (and the one asked for, on an
 Explicit turn), the **models that ran in order with each call's input and output tokens**, the other steps (tools, connectors, searches),
