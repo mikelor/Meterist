@@ -14,10 +14,14 @@ public class TurnReportRendererTests
 
     private static AssistantTurn Turn(
         string trace = "trace-1", string? prompt = "synthetic prompt", bool traced = true, string? label = "run-1", int minute = 0,
+        params AssistantTurnStep[] steps) => TurnBy("ann@example.test", trace, prompt, traced, label, minute, steps);
+
+    private static AssistantTurn TurnBy(
+        string user, string trace = "trace-1", string? prompt = "synthetic prompt", bool traced = true, string? label = "run-1", int minute = 0,
         params AssistantTurnStep[] steps) => new()
     {
         TenantId = "t1", VendorId = VendorCatalog.GeminiEnterprise.Id, TraceId = trace, AppId = "app-1", OccurredAt = T0.AddMinutes(minute),
-        UserId = "ann@example.test", SelectionMode = TurnSelectionMode.Auto, AuditModel = "model-logged", AnswerState = "SUCCEEDED",
+        UserId = user, SelectionMode = TurnSelectionMode.Auto, AuditModel = "model-logged", AnswerState = "SUCCEEDED",
         RunLabel = label, PromptText = prompt, DurationMs = traced ? 9500 : null, Traced = traced, CallCount = steps.Count(s => s.Kind == TurnStepKind.GenerateContent),
         InputTokens = steps.Sum(s => s.InputTokens ?? 0), OutputTokens = steps.Sum(s => s.OutputTokens ?? 0), Steps = [.. steps],
     };
@@ -176,6 +180,88 @@ public class TurnReportRendererTests
     }
 
     [Fact]
+    public void Render_GroupsByUser_ThenByDay_OldestFirstWithinTheDay()
+    {
+        var html = TurnReportRenderer.Render(Data(
+        [
+            TurnBy("zed@example.test", "z1", minute: 5),
+            TurnBy("ann@example.test", "a-day2", minute: 24 * 60 + 5),
+            TurnBy("ann@example.test", "a-late", minute: 90),
+            TurnBy("ann@example.test", "a-early", minute: 30),
+        ]));
+
+        var turns = html[html.IndexOf("Each prompt and the models that answered it", StringComparison.Ordinal)..];
+        var order = new[]
+        {
+            turns.IndexOf("id=\"user-1\"", StringComparison.Ordinal),
+            turns.IndexOf("2026-12-01 &mdash; 2 turn(s)", StringComparison.Ordinal),
+            turns.IndexOf("10:30:00", StringComparison.Ordinal),
+            turns.IndexOf("11:30:00", StringComparison.Ordinal),
+            turns.IndexOf("2026-12-02 &mdash; 1 turn(s)", StringComparison.Ordinal),
+            turns.IndexOf("id=\"user-2\"", StringComparison.Ordinal),
+        };
+        Assert.All(order, i => Assert.True(i >= 0));
+        Assert.Equal(order.OrderBy(i => i), order);
+        Assert.Contains("ann@example.test</b> &mdash; 3 turn(s) on 2 day(s)", turns);
+        Assert.Contains("zed@example.test</b> &mdash; 1 turn(s) on 1 day(s)", turns);
+        Assert.DoesNotContain("<th>User</th>\n              <th>Mode</th>", turns);   // the user is the group, not a column
+    }
+
+    [Fact]
+    public void Render_HasAUserIndexWithLinksToEachGroup()
+    {
+        var html = TurnReportRenderer.Render(Data([TurnBy("ann@example.test", "a1"), TurnBy("bob@example.test", "b1", minute: 10)]));
+
+        Assert.Contains("<a href=\"#user-1\">ann@example.test</a>", html);
+        Assert.Contains("<a href=\"#user-2\">bob@example.test</a>", html);
+        Assert.Contains("id=\"user-1\"", html);
+        Assert.Contains("id=\"user-2\"", html);
+    }
+
+    [Fact]
+    public void Render_AUserWithNoName_IsGroupedAsUnknown_AndComesLast_AndUsersAreEncoded()
+    {
+        var html = TurnReportRenderer.Render(Data([TurnBy("", "x1"), TurnBy("<b>mallory</b>@example.test", "m1"), TurnBy("ann@example.test", "a1")]));
+
+        var unknown = html.LastIndexOf("(unknown)</b>", StringComparison.Ordinal);
+        Assert.True(unknown > html.IndexOf("ann@example.test</b>", StringComparison.Ordinal));
+        Assert.True(unknown > html.IndexOf("&lt;b&gt;mallory", StringComparison.Ordinal));
+        Assert.DoesNotContain("<b>mallory</b>", html);
+    }
+
+    [Fact]
+    public void Render_AUsersTurnsOnTheSameUtcDay_StayTogether_AcrossMidnightBoundaries()
+    {
+        var html = TurnReportRenderer.Render(Data(
+        [
+            TurnBy("ann@example.test", "a1", minute: 13 * 60 + 59),   // 23:59 on the 1st
+            TurnBy("ann@example.test", "a2", minute: 14 * 60),        // 00:00 on the 2nd
+        ]));
+
+        Assert.Contains("2026-12-01 &mdash; 1 turn(s)", html);
+        Assert.Contains("2026-12-02 &mdash; 1 turn(s)", html);
+    }
+
+    [Fact]
+    public void Render_ALargeReport_StartsTheGroupsCollapsed_ASmallOneOpen()
+    {
+        var small = TurnReportRenderer.Render(Data([Turn()]));
+        var large = TurnReportRenderer.Render(Data(Enumerable.Range(0, 501).Select(i => Turn($"t{i}", minute: i)).ToList()));
+
+        Assert.Contains("id=\"user-1\" open>", small);
+        Assert.DoesNotContain("id=\"user-1\" open>", large);
+        Assert.Contains("id=\"user-1\">", large);
+    }
+
+    [Fact]
+    public void Render_WhenNoTurnHasAPrompt_ExplainsWhy_ButNotWhenSomeDo_OrPromptsAreHidden()
+    {
+        Assert.Contains("PromptCapture", TurnReportRenderer.Render(Data([Turn(prompt: null)])));
+        Assert.DoesNotContain("No prompt text is stored", TurnReportRenderer.Render(Data([Turn(prompt: null), Turn("t2", prompt: "synthetic prompt")])));
+        Assert.DoesNotContain("No prompt text is stored", TurnReportRenderer.Render(Data([Turn(prompt: null)], prompts: false)));
+    }
+
+    [Fact]
     public void Render_NoTurns_SaysSo_AndStillHasTheBanner()
     {
         var html = TurnReportRenderer.Render(Data([]));
@@ -207,7 +293,8 @@ public class TurnReportRendererTests
     {
         var html = TurnReportRenderer.Render(Data([Turn()], trace: _ => url, log: _ => url));
 
-        Assert.DoesNotContain("<a href", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("target=\"_blank\"", html, StringComparison.Ordinal);   // the only links out; the user index links are in-page (#user-N)
+        Assert.DoesNotContain("evil.example", html, StringComparison.Ordinal);
     }
 
     [Fact]

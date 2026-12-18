@@ -188,9 +188,11 @@ characters (a bullet `- like this`) shows with a leading `'`, so strip it when m
 dotnet run --project src/Meterist.Cli -- turns report --tenant <your-tenant-id> --run-label "benchmark-session-1" --out artifacts/evaluation/benchmark-session-1.html
 ```
 
-For each turn it shows the UTC time, the user, the mode (Auto or Explicit), the model the log recorded (and the one asked for, on an
+The turns are **grouped by user, then by day (UTC)**, oldest first within a day, under a user index at the top that links to each group
+(with more than 500 turns the groups start collapsed; click a user to open it). For each turn it shows the UTC time, the mode (Auto or Explicit), the model the log recorded (and the one asked for, on an
 Explicit turn), the **models that ran in order with each call's input and output tokens**, the other steps (tools, connectors, searches),
-the duration, the answer state, the run label, the **prompt text where it was stored**, and links to the raw trace and log entry in Google's
+the duration, the answer state, the run label, the **prompt text where it was stored** (a turn pulled while the tenant's `PromptCapture` was off
+shows "not stored"; turn it on and pull the window again to fill the prompts in, as long as the turns are still inside Google's 30 days), and links to the raw trace and log entry in Google's
 console; above the table is a summary of how the model was chosen, which model the log recorded, which models actually ran (turns, calls
 and tokens), how often a turn called several models, how often the logged model was not one that ran, and the run labels. It takes the
 same `--since`, `--until`, `--user`, `--run-label`, `--out`, `--force`, `--no-prompts` and `--no-links` options as `turns export` and is
