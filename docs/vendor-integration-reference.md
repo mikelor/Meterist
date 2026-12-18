@@ -1046,9 +1046,17 @@ pages in a row (Cloud Logging often returns short pages that still carry a `next
 the standard handler's three quick retries failed too, so the pull stopped and stored nothing. This is probably Cloud Logging's
 per-minute read quota (about 60 requests a minute per project by default, as remembered; **not confirmed** against Google's
 quota page or the project's quota console). So `GeminiReadPacing` spaces the requests of a read (1.5 seconds between Cloud Logging
-pages, 0.5 between Cloud Trace pages) and, on a 429, waits for the response's `Retry-After` (a number of seconds or a date; at most
+pages, 2 between Cloud Trace pages) and, on a 429, waits for the response's `Retry-After` (a number of seconds or a date; at most
 2 minutes) or, when it names no time, 65 seconds, then asks for the same page again, up to 5 times per page before it gives up with a
-message that nothing was stored. Whether Google sends `Retry-After` on these 429s is unobserved. The standard handler still
+message that nothing was stored. Whether Google sends `Retry-After` on these 429s is unobserved (the waits seen on the live run were
+the 65-second default).
+
+*Live result, 2026-12-17, a test tenant, 30-day window (`turns pull --since 30d`):* about 9,100 audit entries over 92 pages read with
+the 1.5-second spacing and **no 429**, so that spacing holds for Cloud Logging. The Cloud Trace read at 0.5 seconds hit 429 at pages 21,
+53 and 70 (page 21 twice), each a 65-second wait, then finished; the quick retries of the standard handler succeeded on some pages.
+So Cloud Trace's limit is lower than Cloud Logging's and the gap was widened to 2 seconds. About 98% of the turns joined to a
+trace and about 2% were stored untraced (cause unconfirmed: trace sampling or traces not yet arrived; issue #131), and two traces
+with no turn in the window were ignored. The standard handler still
 makes its own quick retries first, which cost a few more requests against the quota each time it is hit; they are not disabled. A
 30-day pull is now slow by design (a minute or two for the log alone).
 
