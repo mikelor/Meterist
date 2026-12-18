@@ -226,6 +226,9 @@ public class GeminiReadPacingTests
         // 60 reads a minute is one a second; a margin keeps a pull from using the whole quota of a project others read too.
         Assert.True(GeminiReadPacing.ForAuditLog.MinInterval >= TimeSpan.FromSeconds(1.2));
         Assert.True(GeminiReadPacing.ForAuditLog.DefaultRetryDelay > TimeSpan.FromSeconds(60));
+
+        // Half a second between trace pages was refused with 429 every 20 to 30 pages on the first live 30-day pull.
+        Assert.True(GeminiReadPacing.ForTraces.MinInterval >= TimeSpan.FromSeconds(2));
     }
 
     private sealed class FakeToken : IGeminiAccessTokenProvider

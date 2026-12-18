@@ -31,8 +31,11 @@ public sealed record GeminiReadPacing
     /// <summary>Cloud Logging: about 60 reads a minute per project by default, so one request every 1.5 seconds.</summary>
     public static GeminiReadPacing ForAuditLog => new() { MinInterval = TimeSpan.FromSeconds(1.5) };
 
-    /// <summary>Cloud Trace: its read quota is not known here, so a modest gap and the same 429 handling.</summary>
-    public static GeminiReadPacing ForTraces => new() { MinInterval = TimeSpan.FromMilliseconds(500) };
+    /// <summary>
+    /// Cloud Trace: its read quota is not published here. At half a second a live 30-day pull hit 429 about every 20 to 30 pages, so the
+    /// gap is wider, and the same 429 handling stays as the backstop.
+    /// </summary>
+    public static GeminiReadPacing ForTraces => new() { MinInterval = TimeSpan.FromSeconds(2) };
 
     /// <summary>No spacing and no real waiting, for tests that are not about pacing.</summary>
     public static GeminiReadPacing None => new() { Delay = static (_, _) => Task.CompletedTask };
