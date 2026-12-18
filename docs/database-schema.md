@@ -9,7 +9,7 @@ to a server-based RDBMS once hosted).
 `20261120160643_AddUserDailyUsageRecords`, `20261120183237_AddDailySpendBreakdownRecords`,
 `20261120193404_AddMemberRosterRecords`, `20261121063137_AddMemberRosterIsScimManaged` and
 `20261121065711_AddActivitySummaryRecords` and `20261121071447_AddSpendLimitRecords`, `20261121165035_AddSpendLimitPriorPeriodSpend` and
-`20261121192631_AddUserActivityRecords` and `20261217053518_AddAssistantTurns`.
+`20261121192631_AddUserActivityRecords`, `20261217053518_AddAssistantTurns` and `20261218025018_AddTurnConversationAndFinishReason`.
 
 This document is generated from the **live database schema**, not from the
 C# model or migration source alone — those can drift from what's actually on
@@ -297,6 +297,7 @@ the tables yet** (the Gemini source is later in the epic). **Personal data:** th
 | `TraceId` | `TEXT` | No | The vendor's trace ID for the turn (max 128). Part of the natural key, and the join to the vendor's raw logs. |
 | `LogInsertId` | `TEXT` | Yes | The log entry's own ID, to find the raw entry again (max 128). |
 | `SessionId` | `TEXT` | Yes | The vendor's session ID when the source carries one (max 256). Whether Gemini's audit log does is open (issue #131). |
+| `ConversationId` | `TEXT` | Yes | The `gen_ai.conversation.id` of the turn's model-call spans (max 128, a plain id), the same for every turn of one conversation; null when untraced or not carried (added by `AddTurnConversationAndFinishReason`). |
 | `AppId` | `TEXT` | No | The vendor's app (engine) the turn ran in (max 256). |
 | `OccurredAt` | `TEXT` | No | When the vendor logged the turn, **UTC** (`yyyy-MM-dd HH:mm:ss.fffffff`). Read back as a UTC `DateTime`. Never replaced on a re-read. |
 | `StartedAt` | `TEXT` | Yes | When the turn started according to its trace, UTC. Null when there is no trace. |
@@ -326,6 +327,7 @@ the tables yet** (the Gemini source is later in the epic). **Personal data:** th
 | `StartedAt` | `TEXT` | Yes | UTC. |
 | `DurationMs` | `INTEGER` | Yes | |
 | `InputTokens`, `OutputTokens` | `INTEGER` | Yes | Set for a model call; null for other steps. |
+| `FinishReason` | `TEXT` | Yes | Why a model call stopped (`gen_ai.response.finish_reasons`, for example `stop`; several joined by a comma; max 64, only letters, digits and `_ . : -`). Null for other steps or when not carried (same migration). |
 
 **Natural keys / unique indexes:** `IX_AssistantTurns_TenantId_VendorId_TraceId` on `(TenantId, VendorId, TraceId)` and
 `IX_AssistantTurnSteps_TurnId_Ordinal` on `(TurnId, Ordinal)`, both **unique**. `IX_AssistantTurns_TenantId_VendorId_OccurredAt`
@@ -599,7 +601,7 @@ CREATE TABLE IF NOT EXISTS "AssistantTurns" (
     "OutputTokens" INTEGER NOT NULL,
     "Traced" INTEGER NOT NULL,
     "RunLabel" TEXT NULL
-);
+, "ConversationId" TEXT NULL);
 CREATE INDEX "IX_AssistantTurns_TenantId_VendorId_OccurredAt" ON "AssistantTurns" ("TenantId", "VendorId", "OccurredAt");
 CREATE UNIQUE INDEX "IX_AssistantTurns_TenantId_VendorId_TraceId" ON "AssistantTurns" ("TenantId", "VendorId", "TraceId");
 CREATE TABLE IF NOT EXISTS "AssistantTurnSteps" (
@@ -613,6 +615,6 @@ CREATE TABLE IF NOT EXISTS "AssistantTurnSteps" (
     "OutputTokens" INTEGER NULL,
     "TurnId" INTEGER NOT NULL,
     CONSTRAINT "FK_AssistantTurnSteps_AssistantTurns_TurnId" FOREIGN KEY ("TurnId") REFERENCES "AssistantTurns" ("Id") ON DELETE CASCADE
-);
+, "FinishReason" TEXT NULL);
 CREATE UNIQUE INDEX "IX_AssistantTurnSteps_TurnId_Ordinal" ON "AssistantTurnSteps" ("TurnId", "Ordinal");
 ```

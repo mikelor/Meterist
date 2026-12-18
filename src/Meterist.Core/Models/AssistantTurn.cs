@@ -55,6 +55,12 @@ public sealed class AssistantTurn
     /// <summary>The vendor's session (conversation) ID when the source carries one; null otherwise.</summary>
     public string? SessionId { get; init; }
 
+    /// <summary>
+    /// The vendor's conversation id (<c>gen_ai.conversation.id</c> on the model-call spans), the same for every turn of one conversation, so
+    /// a multi-turn exchange can be grouped. Null when the turn has no trace or the spans carry none. Whether it equals <see cref="SessionId"/> is unverified.
+    /// </summary>
+    public string? ConversationId { get; init; }
+
     /// <summary>The vendor's app (engine) the turn ran in.</summary>
     public required string AppId { get; init; }
 
@@ -125,4 +131,10 @@ public sealed class AssistantTurnStep
 
     /// <summary>Set for a model call; null for other steps.</summary>
     public long? OutputTokens { get; init; }
+
+    /// <summary>
+    /// Why a model call stopped (<c>gen_ai.response.finish_reasons</c>, for example <c>stop</c>; several are joined with a comma). Null for other
+    /// steps and when the span does not carry it. Only a short plain word is kept, never anything that could be content.
+    /// </summary>
+    public string? FinishReason { get; init; }
 }

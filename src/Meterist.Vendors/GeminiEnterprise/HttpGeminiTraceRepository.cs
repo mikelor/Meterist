@@ -202,6 +202,7 @@ public sealed partial class HttpGeminiTraceRepository : IGeminiTraceRepository
         }
 
         var steps = new List<(int Index, TraceStep Step)>();
+        var conversationIds = new List<(DateTime? Start, string Id)>();
         var namedApps = new HashSet<string>(StringComparer.Ordinal);
         DateTime? rootStart = null;
         long? rootDuration = null;
@@ -252,6 +253,13 @@ public sealed partial class HttpGeminiTraceRepository : IGeminiTraceRepository
                 {
                     steps.Add((index++, step));
                 }
+
+                // The conversation id is read from the model calls only (where the live check saw it) and only if it is a plain id.
+                if (step?.Kind == TurnStepKind.GenerateContent && Label(span, "gen_ai.conversation.id")?.Trim() is { } conversation
+                    && GeminiIdentifiers.IsSafe(conversation))
+                {
+                    conversationIds.Add((start, conversation));
+                }
             }
         }
 
@@ -271,13 +279,23 @@ public sealed partial class HttpGeminiTraceRepository : IGeminiTraceRepository
             .ThenBy(s => s.Step.DurationMs ?? -1)
             .ThenBy(s => s.Step.InputTokens ?? -1)
             .ThenBy(s => s.Step.OutputTokens ?? -1)
+            .ThenBy(s => s.Step.FinishReason, StringComparer.Ordinal)
             .ThenBy(s => s.Index)
             .Select(s => s.Step)
             .ToList();
 
+        // If the calls disagree (not expected) the earliest call's id speaks for the turn, ties broken by the id, so a re-read is stable.
+        var conversationId = conversationIds
+            .OrderBy(c => c.Start is null ? 1 : 0)
+            .ThenBy(c => c.Start)
+            .ThenBy(c => c.Id, StringComparer.Ordinal)
+            .Select(c => c.Id)
+            .FirstOrDefault();
+
         return new TurnTrace
         {
             TraceId = traceId!,
+            ConversationId = conversationId,
             StartedAt = rootStart ?? earliest,
             DurationMs = rootDuration,
             Steps = ordered,
@@ -303,6 +321,7 @@ public sealed partial class HttpGeminiTraceRepository : IGeminiTraceRepository
                 DurationMs = duration,
                 InputTokens = LabelCount(span, "gen_ai.usage.input_tokens"),
                 OutputTokens = LabelCount(span, "gen_ai.usage.output_tokens"),
+                FinishReason = NormalizeFinishReason(Label(span, "gen_ai.response.finish_reasons")),
             };
         }
 
@@ -372,6 +391,47 @@ public sealed partial class HttpGeminiTraceRepository : IGeminiTraceRepository
         && labels.TryGetProperty(label, out var value) && value.ValueKind == JsonValueKind.String
             ? value.GetString()
             : null;
+
+    /// <summary>
+    /// Reduces the finish-reason label (a word such as <c>stop</c>, or a list such as <c>["stop"]</c>) to a short plain word, or several joined by a
+    /// comma. Anything longer than 64 characters or with a character outside letters, digits and <c>_ . : -</c> is not kept, so a label that held
+    /// something else could never reach the database.
+    /// </summary>
+    public static string? NormalizeFinishReason(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return null;
+        }
+
+        var text = raw.Trim();
+        if (text.StartsWith('['))
+        {
+            try
+            {
+                using var list = JsonDocument.Parse(text);
+                if (list.RootElement.ValueKind != JsonValueKind.Array)
+                {
+                    return null;
+                }
+
+                var words = list.RootElement.EnumerateArray()
+                    .Select(e => e.ValueKind == JsonValueKind.String ? e.GetString()?.Trim() : null)
+                    .Where(w => !string.IsNullOrEmpty(w))
+                    .ToList();
+                text = string.Join(",", words);
+            }
+            catch (JsonException)
+            {
+                return null;
+            }
+        }
+
+        return text.Length is > 0 and <= 64 && FinishReasonText().IsMatch(text) ? text : null;
+    }
+
+    [GeneratedRegex("^[A-Za-z0-9_.:,-]+\\z")]
+    private static partial Regex FinishReasonText();
 
     private static long? LabelCount(JsonElement span, string label)
     {

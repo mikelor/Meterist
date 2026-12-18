@@ -161,22 +161,23 @@ public static class TurnReportRenderer
         for (var i = 0; i < users.Count; i++)
         {
             var turns = users[i].ToList();
+            var conversations = NumberConversations(turns);
             var days = turns
                 .GroupBy(t => DateOnly.FromDateTime(t.OccurredAt))
                 .OrderBy(g => g.Key)
                 .ToList();
 
             html.Append($"    <details class=\"user-group\" id=\"user-{(i + 1).ToString(Culture)}\"{open}>\n");
-            html.Append($"      <summary><b>{Encode(users[i].Key)}</b> &mdash; {turns.Count.ToString("N0", Culture)} turn(s) on {days.Count.ToString("N0", Culture)} day(s)</summary>\n");
+            html.Append($"      <summary><b>{Encode(users[i].Key)}</b> &mdash; {turns.Count.ToString("N0", Culture)} turn(s) on {days.Count.ToString("N0", Culture)} day(s){(conversations.Count > 0 ? $" in {conversations.Count.ToString("N0", Culture)} conversation(s)" : string.Empty)}</summary>\n");
 
             foreach (var day in days)
             {
                 var dayTurns = day.OrderBy(t => t.OccurredAt).ThenBy(t => t.TraceId, StringComparer.Ordinal).ToList();
                 html.Append($"      <h4 class=\"vendor-subhead\">{Encode(day.Key.ToString("yyyy-MM-dd", Culture))} &mdash; {dayTurns.Count.ToString("N0", Culture)} turn(s)</h4>\n");
-                html.Append("      <div class=\"table-scroll\">\n        <table>\n          <thead>\n            <tr>\n              <th>Time (UTC)</th>\n              <th>Mode</th>\n              <th>Logged model</th>\n              <th>Models that ran</th>\n              <th class=\"figure\">Tokens in / out</th>\n              <th class=\"figure\">Seconds</th>\n              <th>State</th>\n              <th>Run</th>\n              <th>Prompt</th>\n              <th>Raw records</th>\n            </tr>\n          </thead>\n          <tbody>\n");
+                html.Append("      <div class=\"table-scroll\">\n        <table>\n          <thead>\n            <tr>\n              <th>Time (UTC)</th>\n              <th>Conversation</th>\n              <th>Mode</th>\n              <th>Logged model</th>\n              <th>Models that ran</th>\n              <th class=\"figure\">Tokens in / out</th>\n              <th class=\"figure\">Seconds</th>\n              <th>State</th>\n              <th>Run</th>\n              <th>Prompt</th>\n              <th>Raw records</th>\n            </tr>\n          </thead>\n          <tbody>\n");
                 foreach (var turn in dayTurns)
                 {
-                    AppendTurnRow(html, turn, data);
+                    AppendTurnRow(html, turn, data, conversations);
                 }
 
                 html.Append("          </tbody>\n        </table>\n      </div>\n");
@@ -190,7 +191,7 @@ public static class TurnReportRenderer
 
     private static void AppendUserIndex(StringBuilder html, IReadOnlyList<IGrouping<string, AssistantTurn>> users)
     {
-        html.Append("    <h4 class=\"vendor-subhead\">Users</h4>\n    <div class=\"table-scroll\">\n      <table>\n        <thead>\n          <tr><th>User</th><th class=\"figure\">Turns</th><th class=\"figure\">Days</th><th>First (UTC)</th><th>Last (UTC)</th></tr>\n        </thead>\n        <tbody>\n");
+        html.Append("    <h4 class=\"vendor-subhead\">Users</h4>\n    <div class=\"table-scroll\">\n      <table>\n        <thead>\n          <tr><th>User</th><th class=\"figure\">Turns</th><th class=\"figure\">Days</th><th class=\"figure\">Conversations</th><th>First (UTC)</th><th>Last (UTC)</th></tr>\n        </thead>\n        <tbody>\n");
         for (var i = 0; i < users.Count; i++)
         {
             var turns = users[i];
@@ -198,16 +199,36 @@ public static class TurnReportRenderer
                 $"          <tr><th scope=\"row\"><a href=\"#user-{(i + 1).ToString(Culture)}\">{Encode(users[i].Key)}</a></th>"
                 + $"<td class=\"figure tabular\">{turns.Count().ToString("N0", Culture)}</td>"
                 + $"<td class=\"figure tabular\">{turns.Select(t => DateOnly.FromDateTime(t.OccurredAt)).Distinct().Count().ToString("N0", Culture)}</td>"
+                + $"<td class=\"figure tabular\">{(NumberConversations(turns.ToList()).Count is var c and > 0 ? c.ToString("N0", Culture) : "-")}</td>"
                 + $"<td>{Utc(turns.Min(t => t.OccurredAt))}</td><td>{Utc(turns.Max(t => t.OccurredAt))}</td></tr>\n");
         }
 
         html.Append("        </tbody>\n      </table>\n    </div>\n");
     }
 
-    private static void AppendTurnRow(StringBuilder html, AssistantTurn turn, TurnReportData data)
+    // A user's conversations, numbered C1, C2, ... by the time of their first turn, so a short label is never ambiguous the way a cut-off id could be.
+    private static Dictionary<string, string> NumberConversations(IReadOnlyList<AssistantTurn> turns)
+    {
+        var numbered = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var group in turns
+            .Where(t => !string.IsNullOrEmpty(t.ConversationId))
+            .GroupBy(t => t.ConversationId!, StringComparer.Ordinal)
+            .OrderBy(g => g.Min(t => t.OccurredAt))
+            .ThenBy(g => g.Key, StringComparer.Ordinal))
+        {
+            numbered[group.Key] = "C" + (numbered.Count + 1).ToString(Culture);
+        }
+
+        return numbered;
+    }
+
+    private static void AppendTurnRow(StringBuilder html, AssistantTurn turn, TurnReportData data, IReadOnlyDictionary<string, string> conversations)
     {
         html.Append("            <tr>\n");
         html.Append($"              <td class=\"tabular\">{Encode(turn.OccurredAt.ToString("HH:mm:ss", Culture))}</td>\n");
+        html.Append(turn.ConversationId is { } conversation && conversations.TryGetValue(conversation, out var label)
+            ? $"              <td title=\"{Encode(conversation)}\">{Encode(label)}</td>\n"
+            : "              <td><span class=\"muted-dash\">-</span></td>\n");
         html.Append($"              <td>{Encode(turn.SelectionMode.ToString())}</td>\n");
         html.Append($"              <td>{Encode(turn.AuditModel ?? "-")}{(turn.RequestedModel is { } req ? $"<br><span class=\"muted-dash\">asked for {Encode(req)}</span>" : string.Empty)}</td>\n");
         html.Append($"              <td class=\"chain\">{Chain(turn)}</td>\n");
@@ -222,6 +243,12 @@ public static class TurnReportRenderer
         html.Append("            </tr>\n");
     }
 
+    // How a call ended is shown only when it did not simply stop, since a plain "stop" on every call is noise; the CSV has every one.
+    private static string Ended(AssistantTurnStep step) =>
+        string.IsNullOrEmpty(step.FinishReason) || string.Equals(step.FinishReason, "stop", StringComparison.OrdinalIgnoreCase)
+            ? string.Empty
+            : $", ended: {Encode(step.FinishReason)}";
+
     private static string Chain(AssistantTurn turn)
     {
         if (!turn.Traced)
@@ -234,7 +261,7 @@ public static class TurnReportRenderer
             ? "<span class=\"muted-dash\">no model call</span>"
             : string.Join(" &rarr; ", calls.Select(s =>
                 Encode(s.Name) + (s.InputTokens is { } i && s.OutputTokens is { } o
-                    ? $" <span class=\"muted-dash\">({i.ToString("N0", Culture)}/{o.ToString("N0", Culture)})</span>"
+                    ? $" <span class=\"muted-dash\">({i.ToString("N0", Culture)}/{o.ToString("N0", Culture)}{Ended(s)})</span>"
                     : string.Empty)));
 
         var others = turn.Steps.Where(s => s.Kind != TurnStepKind.GenerateContent).OrderBy(s => s.Ordinal).ToList();

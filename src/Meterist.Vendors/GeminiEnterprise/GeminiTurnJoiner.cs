@@ -54,6 +54,10 @@ public static partial class GeminiTurnJoiner
     private const int MaxTraceId = 128;
     private const int MaxLogInsertId = 128;
     private const int MaxSessionId = 256;
+
+    private const int MaxConversationId = 128;
+
+    private const int MaxFinishReason = 64;
     private const int MaxAppId = 256;
     private const int MaxUserId = 256;
     private const int MaxEmail = 320;
@@ -130,10 +134,12 @@ public static partial class GeminiTurnJoiner
             var calls = 0;
             DateTime? startedAt = null;
             long? duration = null;
+            string? conversationId = null;
             var traced = tracesById.TryGetValue(traceKey, out var trace);
             if (traced && trace is not null)
             {
                 matched.Add(traceKey);
+                conversationId = GeminiIdentifiers.IsSafe(trace.ConversationId) ? Clamp(trace.ConversationId, MaxConversationId) : null;
                 startedAt = trace.StartedAt;
                 duration = trace.DurationMs is { } d && d >= 0 ? d : null;
                 for (var i = 0; i < trace.Steps.Count; i++)
@@ -148,6 +154,7 @@ public static partial class GeminiTurnJoiner
                         DurationMs = step.DurationMs is { } sd && sd >= 0 ? sd : null,
                         InputTokens = NonNegative(step.InputTokens),
                         OutputTokens = NonNegative(step.OutputTokens),
+                        FinishReason = Clamp(step.FinishReason, MaxFinishReason),
                     });
 
                     if (step.Kind == TurnStepKind.GenerateContent)
@@ -171,6 +178,7 @@ public static partial class GeminiTurnJoiner
                 TraceId = traceKey,
                 LogInsertId = Clamp(entry.InsertId, MaxLogInsertId),
                 SessionId = Clamp(entry.SessionId, MaxSessionId),
+                ConversationId = conversationId,
                 AppId = entry.AppId.Trim(),
                 OccurredAt = entry.Timestamp,
                 StartedAt = startedAt,

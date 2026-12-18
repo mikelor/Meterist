@@ -22,12 +22,18 @@ public sealed class TraceStep
 
     /// <summary>For a model call: <c>gen_ai.usage.output_tokens</c>, or null when the span does not carry it.</summary>
     public long? OutputTokens { get; init; }
+
+    /// <summary>For a model call: <c>gen_ai.response.finish_reasons</c> reduced to a short plain word (or words joined by a comma), or null when absent or not that.</summary>
+    public string? FinishReason { get; init; }
 }
 
 /// <summary>One trace, reduced to what turn capture needs. Its steps are in the order they started.</summary>
 public sealed class TurnTrace
 {
     public required string TraceId { get; init; }
+
+    /// <summary>The <c>gen_ai.conversation.id</c> of the turn's model calls (the earliest call's if they differ), when it is a plain id; else null.</summary>
+    public string? ConversationId { get; init; }
 
     /// <summary>When the turn started: the root <c>AssistantService/StreamAssist</c> span's start, else the earliest span's.</summary>
     public DateTime? StartedAt { get; init; }
