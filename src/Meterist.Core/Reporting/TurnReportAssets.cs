@@ -57,6 +57,7 @@ public static class TurnReportAssets
 
         .filter-bar { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: end; margin: 12px 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg-elevated); position: sticky; top: 0; z-index: 2; }
         .filter-bar label { display: flex; flex-direction: column; gap: 2px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-dim); }
+        .filter-bar input[type=date] { font: inherit; font-size: 13px; color: var(--text); background: var(--bg); border: 1px solid var(--line-strong); border-radius: 4px; padding: 3px 6px; color-scheme: light dark; }
         .filter-bar input[type=search], .filter-bar select { font: inherit; font-size: 13px; color: var(--text); background: var(--bg); border: 1px solid var(--line-strong); border-radius: 4px; padding: 4px 6px; max-width: 16rem; }
         .filter-bar input[type=search] { min-width: 14rem; }
         .filter-bar .check { flex-direction: row; align-items: center; gap: 6px; text-transform: none; letter-spacing: 0; font-size: 13px; color: var(--text); }
@@ -109,6 +110,8 @@ public static class TurnReportAssets
             run: document.getElementById('f-run')
           };
           var differs = document.getElementById('f-differs');
+          var fromDay = document.getElementById('f-from');
+          var toDay = document.getElementById('f-to');
           var status = document.getElementById('f-status');
           var clear = document.getElementById('f-clear');
           var timer = null;
@@ -116,7 +119,10 @@ public static class TurnReportAssets
           function apply() {
             var text = q.value.trim().toLowerCase();
             var want = {};
-            var active = text !== '' || differs.checked;
+            // The dates are UTC calendar days, both ends included: a turn is kept if its time falls from the start of the first day up to the end of the last.
+            var lo = dayStart(fromDay.value), hi = dayStart(toDay.value);
+            hi = hi === null ? null : hi + 86400000;
+            var active = text !== '' || differs.checked || lo !== null || hi !== null;
             Object.keys(selects).forEach(function (k) {
               want[k] = selects[k].value;
               if (want[k] !== '') { active = true; }
@@ -130,7 +136,9 @@ public static class TurnReportAssets
                        (want.mode === '' || d.mode === want.mode) &&
                        (want.state === '' || d.state === want.state) &&
                        (want.run === '' || d.run === want.run) &&
-                       (!differs.checked || d.differs === '1');
+                       (!differs.checked || d.differs === '1') &&
+                       (lo === null || Number(d.time) >= lo) &&
+                       (hi === null || Number(d.time) < hi);
               if (ok && text !== '') {
                 if (tb._s === undefined) { tb._s = (d.user + ' ' + tb.rows[0].textContent).toLowerCase(); }
                 ok = tb._s.indexOf(text) !== -1;
@@ -151,6 +159,11 @@ public static class TurnReportAssets
             status.textContent = 'Showing ' + shown.toLocaleString() + ' of ' + bodies.length.toLocaleString() + ' turns';
           }
 
+          function dayStart(value) {
+            var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value || '');
+            return m ? Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : null;
+          }
+
           function later() {
             if (timer) { clearTimeout(timer); }
             timer = setTimeout(apply, 150);
@@ -159,10 +172,14 @@ public static class TurnReportAssets
           q.addEventListener('input', later);
           Object.keys(selects).forEach(function (k) { selects[k].addEventListener('change', apply); });
           differs.addEventListener('change', apply);
+          fromDay.addEventListener('change', apply);
+          toDay.addEventListener('change', apply);
           clear.addEventListener('click', function () {
             q.value = '';
             Object.keys(selects).forEach(function (k) { selects[k].value = ''; });
             differs.checked = false;
+            fromDay.value = '';
+            toDay.value = '';
             apply();
           });
 

@@ -203,7 +203,7 @@ against the model that ran for Explicit turns (the shade is the share of the row
 three different colours); a **profile of each model** (turns, calls, median and slowest 5% call length, average input and output tokens per call);
 and a **column chart of turns per day by the model that ran**, with a table view of the same numbers. Above the turns is a **filter bar**
 (search over the prompt, model, user and run; user, model that ran, mode, state and run; and "only turns that ran a different model than logged")
-that shows how many turns match and opens the groups that have matches, and each day's table can be sorted by time, tokens or seconds. The arrow at
+and a **From and To date range** (UTC calendar days, both included, limited to the days the report covers) that shows how many turns match and opens the groups that have matches, and each day's table can be sorted by time, tokens or seconds. The arrow at
 the start of each turn opens its **timeline**: a bar for each step (model calls, tools, connectors, searches) from when it started, relative to the
 start of the turn, with its length and, for a model call, its tokens and how it ended. The filters, sorting and timelines use a small script that
 is inside the file: nothing is fetched, nothing is stored, and no prompt or name is ever put into the page as markup. A report of more than about

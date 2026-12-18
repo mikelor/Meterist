@@ -257,6 +257,32 @@ public class TurnDashboardTests
     }
 
     [Fact]
+    public void TheFilterBar_HasFromAndToDates_LimitedToTheDaysTheReportCovers_InUtc()
+    {
+        var html = TurnReportRenderer.Render(Data(
+            Turn("t-1", "a", day: 0, steps: [Call(0, "model-a", 0, 1)]),
+            Turn("t-2", "a", day: 3, steps: [Call(0, "model-a", 0, 1)])));
+
+        Assert.Contains("<input type=\"date\" id=\"f-from\" min=\"2026-12-01\" max=\"2026-12-04\">", html);
+        Assert.Contains("<input type=\"date\" id=\"f-to\" min=\"2026-12-01\" max=\"2026-12-04\">", html);
+        Assert.Contains("From (UTC date)", html);
+        Assert.Contains("To (UTC date)", html);
+    }
+
+    [Fact]
+    public void TheScript_FiltersByUtcCalendarDays_BothEndsIncluded_AndClearsTheDates()
+    {
+        var script = TurnReportAssets.Script;
+
+        Assert.Contains("Date.UTC(", script);                       // a day is a UTC day, never the viewer's local one
+        Assert.Contains("hi + 86400000", script);                   // the To day is included to its end
+        Assert.Contains("Number(d.time) >= lo", script);
+        Assert.Contains("Number(d.time) < hi", script);
+        Assert.Contains("fromDay.value = ''", script);              // Clear resets them
+        Assert.Contains("toDay.value = ''", script);
+    }
+
+    [Fact]
     public void EachTurn_IsATbodyWithItsFilterAndSortValues_AHiddenTimelineRow_AndAToggle()
     {
         var html = TurnReportRenderer.Render(Data(Turn("t-1", "model-flash", duration: 7000, steps: [Call(0, "model-pro", 0, 1000, 500, 5)])));

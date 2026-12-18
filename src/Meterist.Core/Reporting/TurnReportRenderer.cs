@@ -206,6 +206,10 @@ public static class TurnReportRenderer
         var states = data.Turns.Select(t => t.AnswerState ?? "-").Distinct(StringComparer.Ordinal).OrderBy(m => m, StringComparer.Ordinal);
         var runs = data.Turns.Where(t => !string.IsNullOrWhiteSpace(t.RunLabel)).Select(t => t.RunLabel!).Distinct(StringComparer.Ordinal).OrderBy(m => m, StringComparer.Ordinal);
 
+        // The calendar days (UTC) the report covers: the date inputs offer nothing outside them.
+        var first = data.Turns.Min(t => t.OccurredAt).ToString("yyyy-MM-dd", Culture);
+        var last = data.Turns.Max(t => t.OccurredAt).ToString("yyyy-MM-dd", Culture);
+
         html.Append("    <div class=\"filter-bar\" role=\"search\">\n");
         html.Append("      <label>Search<input type=\"search\" id=\"f-search\" placeholder=\"prompt, model, user, run\" autocomplete=\"off\"></label>\n");
         html.Append($"      <label>User<select id=\"f-user\">{Options(users, "All users")}</select></label>\n");
@@ -213,6 +217,8 @@ public static class TurnReportRenderer
         html.Append($"      <label>Mode<select id=\"f-mode\">{Options(modes, "Any mode")}</select></label>\n");
         html.Append($"      <label>State<select id=\"f-state\">{Options(states, "Any state")}</select></label>\n");
         html.Append($"      <label>Run<select id=\"f-run\">{Options(runs, "Any run")}</select></label>\n");
+        html.Append($"      <label>From (UTC date)<input type=\"date\" id=\"f-from\" min=\"{first}\" max=\"{last}\"></label>\n");
+        html.Append($"      <label>To (UTC date)<input type=\"date\" id=\"f-to\" min=\"{first}\" max=\"{last}\"></label>\n");
         html.Append("      <label class=\"check\"><input type=\"checkbox\" id=\"f-differs\"> Only turns that ran a different model than logged</label>\n");
         html.Append("      <button type=\"button\" id=\"f-clear\">Clear</button>\n");
         html.Append($"      <span class=\"filter-status\" id=\"f-status\" role=\"status\" aria-live=\"polite\">Showing {data.Turns.Count.ToString("N0", Culture)} of {data.Turns.Count.ToString("N0", Culture)} turns</span>\n");
