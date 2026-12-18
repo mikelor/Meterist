@@ -16,7 +16,19 @@ public sealed record DashboardKpis(
     long OutputTokens,
     int ComparableAutoTurns,
     int AutoTurnsThatDiffered,
-    double? MedianModelCallShare);
+    double? MedianModelCallShare,
+    int TurnsWithReplyLength,
+    int RecordedBelowReply);
+
+/// <summary>
+/// For Auto turns that have a reply length and whose recorded calls used one model: how often the recorded calls' output tokens were at least the
+/// reply's estimated size, by the model the audit log named and the model in the recorded calls. A low share where the two differ says the recorded
+/// calls were too small to have written the answer.
+/// </summary>
+public sealed record ReplyCoverageRow(string AuditModel, string RecordedModel, int Turns, double CoveredShare, double MedianRatio)
+{
+    public bool SameModel => string.Equals(AuditModel, RecordedModel, StringComparison.Ordinal);
+}
 
 /// <summary>
 /// One selection mode's grid of the model the log recorded (rows) against the model that ran (columns). The cell for a row and a column is
@@ -78,6 +90,9 @@ public sealed class TurnDashboard
     /// <summary>The models that have their own colour (the top <see cref="MaxNamed"/> by turns, most first); the position is the colour slot.</summary>
     public required IReadOnlyList<string> NamedModels { get; init; }
 
+    /// <summary>The reply-length comparison by audit-log model and recorded model, most turns first; empty when no turn has a reply length.</summary>
+    public required IReadOnlyList<ReplyCoverageRow> ReplyCoverage { get; init; }
+
     /// <summary>The model that ran for a turn: its one model, <see cref="SeveralModels"/>, <see cref="NoModelCall"/> or <see cref="NoTrace"/>.</summary>
     public static string RanLabel(AssistantTurn turn)
     {
@@ -92,6 +107,22 @@ public sealed class TurnDashboard
             .Distinct(StringComparer.Ordinal)
             .ToList();
         return distinct.Count switch { 0 => NoModelCall, 1 => distinct[0], _ => SeveralModels };
+    }
+
+    /// <summary>
+    /// Whether the recorded calls' output tokens are at least the reply's estimated size: true when they are, false when they are smaller (so the recorded
+    /// calls probably did not write the answer), and null when it cannot be told (no trace or model call, or no reply length). A rough comparison: the
+    /// reply's tokens are estimated from its length (see <see cref="AssistantTurnExtensions.CharsPerToken"/>), and thinking and tool-call output also count
+    /// in the recorded tokens.
+    /// </summary>
+    public static bool? RecordedOutputCoversReply(AssistantTurn turn)
+    {
+        if (!turn.Traced || turn.ReplyCharCount is not > 0 || !turn.Steps.Any(s => s.Kind == TurnStepKind.GenerateContent))
+        {
+            return null;
+        }
+
+        return turn.OutputTokens >= turn.ReplyTokenEstimate();
     }
 
     /// <summary>
@@ -157,7 +188,9 @@ public sealed class TurnDashboard
             OutputTokens: traced.Sum(t => t.OutputTokens),
             ComparableAutoTurns: comparable.Count,
             AutoTurnsThatDiffered: comparable.Count(Differs),
-            MedianModelCallShare: Percentile(turns.Select(ModelCallShare).Where(s => s is not null).Select(s => s!.Value).ToList(), 0.5));
+            MedianModelCallShare: Percentile(turns.Select(ModelCallShare).Where(s => s is not null).Select(s => s!.Value).ToList(), 0.5),
+            TurnsWithReplyLength: turns.Count(t => RecordedOutputCoversReply(t) is not null),
+            RecordedBelowReply: turns.Count(t => RecordedOutputCoversReply(t) == false));
 
         var grids = new List<RoutingGrid>();
         foreach (var mode in new[] { TurnSelectionMode.Auto, TurnSelectionMode.Explicit })
@@ -219,7 +252,25 @@ public sealed class TurnDashboard
             .ToList();
         var mixLabels = Order(mix.SelectMany(d => d.Counts.Keys).Distinct(StringComparer.Ordinal), named);
 
-        return new TurnDashboard { Kpis = kpis, Grids = grids, Profile = profile, DayMix = mix, MixLabels = mixLabels, NamedModels = named.Take(MaxNamed).ToList() };
+        var coverage = auto
+            .Where(t => RecordedOutputCoversReply(t) is not null && RanLabel(t) is not (NoTrace or NoModelCall or SeveralModels) && !string.IsNullOrWhiteSpace(t.AuditModel))
+            .GroupBy(t => (Audit: t.AuditModel!, Recorded: RanLabel(t)))
+            .Select(g => new ReplyCoverageRow(
+                g.Key.Audit,
+                g.Key.Recorded,
+                g.Count(),
+                (double)g.Count(t => RecordedOutputCoversReply(t) == true) / g.Count(),
+                Percentile(g.Select(t => t.OutputTokens / Math.Max(t.ReplyTokenEstimate()!.Value, 1.0)).ToList(), 0.5) ?? 0))
+            .OrderByDescending(r => r.Turns)
+            .ThenBy(r => r.AuditModel, StringComparer.Ordinal)
+            .ThenBy(r => r.RecordedModel, StringComparer.Ordinal)
+            .Take(12)
+            .ToList();
+
+        return new TurnDashboard
+        {
+            Kpis = kpis, Grids = grids, Profile = profile, DayMix = mix, MixLabels = mixLabels, NamedModels = named.Take(MaxNamed).ToList(), ReplyCoverage = coverage,
+        };
     }
 
     // Named models in their fixed order, then the special labels in a fixed order, so every chart stacks the same way.

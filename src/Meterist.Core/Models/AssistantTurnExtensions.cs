@@ -3,6 +3,13 @@ namespace Meterist.Core.Models;
 /// <summary>Small readings of a turn that the list, the export and the report all show the same way.</summary>
 public static class AssistantTurnExtensions
 {
+    /// <summary>How many characters of reply are taken to be one token when the reply's length is turned into a token estimate. A rough, common figure for English text.</summary>
+    public const double CharsPerToken = 4.0;
+
+    /// <summary>The reply's estimated length in tokens (its character count divided by <see cref="CharsPerToken"/>), or null when the reply's length is unknown.</summary>
+    public static double? ReplyTokenEstimate(this AssistantTurn turn) =>
+        turn.ReplyCharCount is { } chars ? chars / CharsPerToken : null;
+
     /// <summary>
     /// The models that ran for the turn, in the order they started, joined by <c> &gt; </c> (for example <c>model-a &gt; model-b</c>).
     /// Empty when the turn has no trace: the chain is unknown, not empty.

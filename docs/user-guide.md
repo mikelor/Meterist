@@ -178,6 +178,14 @@ output tokens) ran another model, and the audit log named the same model as the 
 That is why the reports say "audit-log model" and "models in recorded calls", show under Seconds the share of the turn that lies inside the recorded
 calls, and show under the time when the trace says the turn started (the audit log's own time is when the turn finished).
 
+**Reply length (the one thing read from the reply).** The audit entry carries the reply text; Meterist reads only its **length** in characters and stores that
+number, never the text, and never logs or prints it. Divided by 4 (a rough tokens-per-character figure) it estimates how many tokens the answer had, which the report
+compares with the output tokens of the recorded model calls: a turn whose recorded output is **below** the reply's estimated size probably had its answer written by a
+call the trace does not record. The dashboard shows the share of such turns, a table by audit-log model and recorded model (how often the recorded output is at least the
+reply's size, and the median ratio), and each row shows `reply ≈ N tok` with "more than recorded" when it is below; the filter bar can show only those turns, and the CSV
+has a `reply_chars` column. It is an estimate (thinking and tool-call output also count in the recorded tokens), best read as a comparison between groups. Turns pulled
+before this was added have no reply length until you pull them again (inside Google's 30 days).
+
 **Looking at the stored turns.** `turns list` shows them in a table (when, who, the mode, the model the log recorded, the models that
 actually ran, calls, tokens, seconds, run label); it **never shows a prompt**. `turns export` writes a CSV for evaluators:
 

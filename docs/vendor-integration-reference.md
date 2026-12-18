@@ -995,7 +995,7 @@ assistant turn is one entry whose `jsonPayload.logMetadata.methodName` is `Strea
 | Span join key | `assistToken` (equals the span label `gemini_enterprise.assist_token`); Meterist joins on the trace ID and does not read it |
 | Prompt | `jsonPayload.request.query.parts[].text` (also `query.text`), present only with content logging on |
 | Answer state | `jsonPayload.response.answer.state` (read by the spike's verify script) |
-| Response text | `serviceTextReply`; **Meterist does not read or store it** |
+| Response text | `serviceTextReply`; **Meterist reads only its length (from 2026-12-18) and never stores, logs or prints the text** |
 
 The spike's verify script confirms the locations: `timestamp`, `insertId` and `trace` are top-level `LogEntry` fields and the rest are under `jsonPayload`. With content logging off the prompt reads as the placeholder `<elided>`. That the user, model and trace fields
 survive in that state is **unverified**; every spike finding was made with content logging on.
@@ -1009,6 +1009,23 @@ has the labels `gen_ai.request.model`, `gen_ai.usage.input_tokens`, `gen_ai.usag
 `gemini_enterprise.assist_token` and `cloud.resource.id` (which contains the engine and agent, so the app is matched
 client-side). Span labels can contain raw control characters, which must be cleaned before JSON parsing; the v1 `spanId`
 is decimal.
+
+**Evidence from a full extract (a second tenant, 168 turns in 30 days, 2026-12-18).** The audit entries were exported with only derived
+fields (no user, prompt or reply), and Cloud Monitoring's request counts by `model_id` for the same app and days were read.
+- *Monitoring is not a third opinion on the answering model.* For Explicit turns its `model_id` is the model the person picked (17 requests, matching the
+  audit entries day by day). For Auto turns it says `gemini-2.5-pro` (about 95%) or `gemini-2.5-flash`, names that appear in neither the audit log nor the traces,
+  so it looks like an Auto routing label. Its 7 error requests (5 client, 2 server) equal the 7 audit entries that have no `modelInfo`, answer state or agent
+  info (failed turns, stored with mode Unknown). It counts about one request a day more than the audit log has entries (background or health requests).
+- *Nothing else in the entry varies with the audit-log model.* Every entry has the same data-source shape (`dataStores`, `selectionMode`), no `agentsSpec` and
+  `agentInfo` of only `coreAssistant: true`; every Auto turn used the connector.
+- *The recorded calls look too small to have written the answer exactly where the two records disagree.* The reply's size was estimated as its length in
+  characters divided by 4 and compared with the output tokens of the recorded calls: where the audit-log model and the traced model agreed, the recorded output was at least the
+  reply's estimated size in 81% (flash), 86% (one model) and 100% (another) of turns; where the audit log said `gemini-3.5-flash` and the one recorded model was different, only 16%
+  of 69 turns, with a median recorded output of about half the reply's size, and those turns also spent about a third of their time in recorded calls against about three quarters.
+Consistent with the answer being written by a call the trace does not record, probably the model the audit log names (Google's page says `model_info.model` is
+"the model that the assistant ran for the turn"), and with the recorded argon-type call being an earlier step; **an estimate on one tenant, not proof**. A
+controlled test (the same prompt in Explicit mode on the audit-log model, against an Auto turn) would firm it up. Meterist therefore keeps the reply's **length** (never the text) and
+shows, per turn and per model pair, whether the recorded output is below the reply's estimated size.
 
 **What the audit entry's model field is (checked by hand on one turn, 2026-12-18).** The `StreamAssist` entry's `response` holds `agentInfo`
 (on the checked turn only `coreAssistant: true`, so no specialized-agent handoff), `answer`, `assistToken`, `dataSourceInfo` and `modelInfo`; the request holds
@@ -1058,8 +1075,8 @@ in this log has that form, and whether the parsed subject equals the roster's `u
 `jsonPayload.request.name:"/engines/<app>/"` and the window, over at most 30 days, following `nextPageToken` and refusing a
 repeated or blank token, an unreadable body or any error status rather than return a partial window. It copies out an allowlist
 (time, entry ID, trace, app, user principal, selection mode, model, requested model, answer state, session ID read from
-`response.answer.name`'s `/sessions/<id>` segment, which is unverified) and the prompt only when `PromptCapture` is on; it never
-reads `serviceTextReply`. An entry without a usable trace ID or time is counted and skipped; with capture on, the placeholder
+`response.answer.name`'s `/sessions/<id>` segment, which is unverified) and the prompt only when `PromptCapture` is on; it reads
+only the **length** of `serviceTextReply` (kept as a number, never the text). An entry without a usable trace ID or time is counted and skipped; with capture on, the placeholder
 `<elided>` (exactly) sets a flag, and an entry with no text at all is a null prompt, not flagged. Retries and timeouts come from the
 standard resilience handler in ServiceDefaults, and on top of that the read paces itself (see **Request quota** below). Whether
 Cloud Logging's `fields` partial-response parameter could keep `serviceTextReply` off the wire is **unverified** (to look at in issue #131).

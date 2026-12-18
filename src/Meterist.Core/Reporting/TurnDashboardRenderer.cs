@@ -19,7 +19,7 @@ public static class TurnDashboardRenderer
         var html = new StringBuilder();
         html.Append("  <section class=\"dashboard\" id=\"dashboard\">\n    <div class=\"eyebrow\">Dashboard</div>\n    <h2>At a glance</h2>\n");
         html.Append("    <p class=\"audit-intro\">All of the turns in this report, whatever the filters below are set to. Counts, durations and token totals: evaluation data, not billing.</p>\n");
-        html.Append("    <p class=\"audit-intro\"><b>Two records of the model.</b> The <b>audit-log model</b> is the model field of the vendor's audit log entry for the turn (the vendor describes it as the model the assistant ran). The <b>recorded calls</b> are the model-call spans Cloud Trace holds for the turn. They are separate records and can disagree, and which one names the model that wrote a given answer is not established. A turn can also spend most of its time outside any recorded call (the share is shown under Seconds), so its recorded calls may not include the call that wrote the answer.</p>\n");
+        html.Append("    <p class=\"audit-intro\"><b>Two records of the model.</b> The <b>audit-log model</b> is the model field of the vendor's audit log entry for the turn (the vendor describes it as the model the assistant ran). The <b>recorded calls</b> are the model-call spans Cloud Trace holds for the turn. They are separate records and can disagree. A turn can also spend most of its time outside any recorded call (the share is shown under Seconds), so its recorded calls may not include the call that wrote the answer. Where the audit-log model and the recorded calls disagree, the recorded calls often produced far fewer tokens than the reply is long, which suggests the answer was written by a call the trace does not record and that the audit-log model is the better guide to the answering model; the table below tests this on the turns in this report. It is an estimate, not proof.</p>\n");
 
         AppendTiles(html, dashboard.Kpis);
         foreach (var grid in dashboard.Grids)
@@ -27,6 +27,7 @@ public static class TurnDashboardRenderer
             AppendGrid(html, grid, dashboard.Kpis);
         }
 
+        AppendReplyCoverage(html, dashboard);
         AppendProfile(html, dashboard);
         AppendDayMix(html, dashboard);
         html.Append("  </section>\n\n");
@@ -47,6 +48,13 @@ public static class TurnDashboardRenderer
         Tile(
             html, "Time inside recorded model calls (median)", k.MedianModelCallShare is { } share ? (share * 100).ToString("0", Culture) + "%" : "-",
             "of a turn's length; the rest has no recorded model call");
+        if (k.TurnsWithReplyLength > 0)
+        {
+            Tile(
+                html, "Turns whose recorded output is below the reply's size", Percent(k.RecordedBelowReply, k.TurnsWithReplyLength),
+                $"{Number(k.RecordedBelowReply)} of {Number(k.TurnsWithReplyLength)} with a reply length (estimate)");
+        }
+
         Tile(
             html, "Model calls per turn", k.AverageCallsPerTurn is { } calls ? calls.ToString("0.0", Culture) : "-",
             $"{Number(k.InputTokens)} tokens in · {Number(k.OutputTokens)} out");
@@ -113,6 +121,25 @@ public static class TurnDashboardRenderer
         : "differ";
 
     private static string KindText(string kind) => kind switch { "match" => "Same model", "differ" => "A different model", _ => "Not comparable" };
+
+    private static void AppendReplyCoverage(StringBuilder html, TurnDashboard dashboard)
+    {
+        if (dashboard.ReplyCoverage.Count == 0)
+        {
+            return;
+        }
+
+        html.Append("    <h4 class=\"vendor-subhead\">Could the recorded calls have written the reply?</h4>\n    <div class=\"table-scroll\">\n      <table>\n        <thead>\n          <tr><th>Audit-log model</th><th>Model in recorded calls</th><th>Same model?</th><th class=\"figure\">Turns</th><th class=\"figure\">Recorded output at least the reply's size</th><th class=\"figure\">Median recorded &divide; reply</th></tr>\n        </thead>\n        <tbody>\n");
+        foreach (var row in dashboard.ReplyCoverage)
+        {
+            html.Append($"          <tr><th scope=\"row\">{Swatch(dashboard, row.AuditModel)}{Encode(row.AuditModel)}</th><td>{Swatch(dashboard, row.RecordedModel)}{Encode(row.RecordedModel)}</td>")
+                .Append($"<td>{(row.SameModel ? "yes" : "no")}</td><td class=\"figure tabular\">{Number(row.Turns)}</td>")
+                .Append($"<td class=\"figure tabular\">{(row.CoveredShare * 100).ToString("0", Culture)}%</td><td class=\"figure tabular\">{row.MedianRatio.ToString("0.00", Culture)}</td></tr>\n");
+        }
+
+        html.Append("        </tbody>\n      </table>\n    </div>\n");
+        html.Append("    <p class=\"small-note\">Auto turns with a reply length whose recorded calls used one model. The reply's size is its length in characters divided by 4, an estimate of its tokens; it is compared with the output tokens of the recorded calls, which also include any thinking and tool-call output. A low share where the two models differ means the recorded calls were too small to have written the answer. Only the reply's length is kept, never its text.</p>\n");
+    }
 
     private static void AppendProfile(StringBuilder html, TurnDashboard dashboard)
     {

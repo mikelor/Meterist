@@ -206,6 +206,53 @@ public class GeminiAuditLogTests
     }
 
     [Fact]
+    public async Task Read_KeepsOnlyTheLengthOfTheReply_NeverTheText()
+    {
+        using var server = WireMockServer.Start();
+        Respond(server, Page(Entry("trace-1")));
+
+        var result = await Repository(server).ListTurnEntriesAsync(Credential(capture: true), From, To, TestContext.Current.CancellationToken);
+
+        var entry = Assert.Single(result.Entries);
+        Assert.Equal(ResponseSentinel.Length, entry.ReplyCharCount);   // the synthetic reply's length, and nothing else about it
+        foreach (var property in typeof(AuditTurnEntry).GetProperties(BindingFlags.Public | BindingFlags.Instance))
+        {
+            if (property.GetValue(entry) is string value)
+            {
+                Assert.DoesNotContain(ResponseSentinel, value, StringComparison.Ordinal);
+            }
+        }
+
+        Assert.DoesNotContain(typeof(AuditTurnEntry).GetProperties(), p => p.PropertyType == typeof(string) && p.Name.Contains("Reply", StringComparison.OrdinalIgnoreCase));   // no string property could hold it
+    }
+
+    [Theory]
+    [InlineData("\"unrelated\": \"x\"")]                   // no reply at all
+    [InlineData("\"serviceTextReply\": 42")]               // not text
+    [InlineData("\"serviceTextReply\": null")]
+    [InlineData("\"serviceTextReply\": { \"text\": \"x\" }")]
+    public async Task Read_AReplyThatIsAbsentOrNotText_HasNoLength(string replacement)
+    {
+        using var server = WireMockServer.Start();
+        Respond(server, Page(Entry("trace-1").Replace($"\"serviceTextReply\": \"{ResponseSentinel}\"", replacement, StringComparison.Ordinal)));
+
+        var result = await Repository(server).ListTurnEntriesAsync(Credential(), From, To, TestContext.Current.CancellationToken);
+
+        Assert.Null(Assert.Single(result.Entries).ReplyCharCount);
+    }
+
+    [Fact]
+    public async Task Read_AnEmptyReply_HasLengthZero_NotNull()
+    {
+        using var server = WireMockServer.Start();
+        Respond(server, Page(Entry("trace-1").Replace($"\"serviceTextReply\": \"{ResponseSentinel}\"", "\"serviceTextReply\": \"\"", StringComparison.Ordinal)));
+
+        var result = await Repository(server).ListTurnEntriesAsync(Credential(), From, To, TestContext.Current.CancellationToken);
+
+        Assert.Equal(0, Assert.Single(result.Entries).ReplyCharCount);
+    }
+
+    [Fact]
     public async Task Read_SkipsAnEntryWhoseTraceIdIsNotAPlainId()
     {
         using var server = WireMockServer.Start();

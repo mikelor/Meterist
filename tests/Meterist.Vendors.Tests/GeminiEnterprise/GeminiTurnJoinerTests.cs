@@ -22,10 +22,11 @@ public class GeminiTurnJoinerTests
         string? requested = null,
         string? prompt = null,
         bool elided = false,
-        string? state = "SUCCEEDED") => new()
+        string? state = "SUCCEEDED",
+        int? reply = null) => new()
     {
         Timestamp = at ?? T0, InsertId = "ins-" + trace, TraceId = trace, AppId = "app-1", UserPrincipal = user, SelectionMode = mode,
-        Model = model, RequestedModel = requested, AnswerState = state, SessionId = "sess-1", PromptText = prompt, ContentElided = elided,
+        Model = model, RequestedModel = requested, AnswerState = state, SessionId = "sess-1", PromptText = prompt, ContentElided = elided, ReplyCharCount = reply,
     };
 
     private static TraceStep Call(string model, long? input, long? output, int second) => new()
@@ -56,6 +57,24 @@ public class GeminiTurnJoinerTests
         Assert.Equal("stop", turn.Steps[0].FinishReason);
         Assert.Null(unsafeId.ConversationId);
         Assert.Null(untraced.ConversationId);
+    }
+
+    [Fact]
+    public void TheReplyLength_PassesToTheTurn_ANegativeOneIsDropped_AndRepeatedEntriesTakeTheLongest_InAnyOrder()
+    {
+        var turn = Assert.Single(Join([Entry("trace-1", reply: 6000)], [Trace("trace-1", Call("model-a", 1, 1, 0))]).Turns);
+        var negative = Assert.Single(Join([Entry("trace-2", reply: -5)], []).Turns);
+        var none = Assert.Single(Join([Entry("trace-3")], []).Turns);
+
+        Assert.Equal(6000, turn.ReplyCharCount);
+        Assert.Null(negative.ReplyCharCount);
+        Assert.Null(none.ReplyCharCount);
+
+        var one = Entry("trace-4", reply: 100);
+        var other = Entry("trace-4", reply: 900);
+        Assert.Equal(900, Assert.Single(Join([one, other], []).Turns).ReplyCharCount);
+        Assert.Equal(900, Assert.Single(Join([other, one], []).Turns).ReplyCharCount);
+        Assert.Equal(100, Assert.Single(Join([one, Entry("trace-4")], []).Turns).ReplyCharCount);   // an entry without a length does not lower it
     }
 
     [Fact]

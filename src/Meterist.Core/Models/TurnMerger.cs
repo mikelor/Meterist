@@ -58,6 +58,7 @@ public static class TurnMerger
                 ? incoming.PromptCharCount
                 : Math.Max(existing.PromptCharCount, incoming.PromptCharCount),
             RunLabel = Prefer(incoming.RunLabel, existing.RunLabel),
+            ReplyCharCount = incoming.ReplyCharCount ?? existing.ReplyCharCount,
             StartedAt = trace.StartedAt,
             DurationMs = trace.DurationMs,
             CallCount = trace.CallCount,
@@ -88,6 +89,7 @@ public static class TurnMerger
         && a.AnswerState == b.AnswerState
         && string.Equals(a.PromptText, b.PromptText, StringComparison.Ordinal)
         && a.PromptCharCount == b.PromptCharCount
+        && a.ReplyCharCount == b.ReplyCharCount
         && a.CallCount == b.CallCount
         && a.InputTokens == b.InputTokens
         && a.OutputTokens == b.OutputTokens
