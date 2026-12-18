@@ -379,6 +379,25 @@ public class TurnDashboardTests
     }
 
     [Fact]
+    public void TheModelsThatRan_AreOneCallToALine_AndTheLoggedModelStaysOnOneLine()
+    {
+        var html = TurnReportRenderer.Render(Data(Turn("t-1", "gemini-3.5-flash", steps:
+        [
+            Call(0, "gemini-3.1-pro-preview", 0, 10, 27500, 991),
+            Call(1, "gemini-3.1-pro-preview", 10, 10, 36083, 538),
+            Call(2, "gemini-3.1-pro-preview", 20, 10, 78976, 1548),
+            Call(3, "gemini-3.1-pro-preview", 30, 10, 138052, 3141),
+        ])));
+
+        Assert.Equal(4, CountOf(html, "<div class=\"call\">gemini-3.1-pro-preview"));
+        Assert.DoesNotContain("&rarr;", html);                                        // no arrow-joined single line any more
+        Assert.Contains("<td class=\"logged\">gemini-3.5-flash</td>", html);
+        Assert.Contains(".chain .call, td.logged { white-space: nowrap; }", html);     // a call or a model name never breaks, but the cell can grow taller
+        Assert.DoesNotContain(".chain { white-space: nowrap; }", html);
+        Assert.Contains("min-width: 14rem; max-width: 40rem", html);                  // the prompt column no longer forces the table wider than a normal window
+    }
+
+    [Fact]
     public void AReportWithNoTurns_HasNoDashboard_NoFilterBar_AndNoScript()
     {
         var html = TurnReportRenderer.Render(Data());
