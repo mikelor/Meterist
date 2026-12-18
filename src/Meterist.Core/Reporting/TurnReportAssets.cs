@@ -33,8 +33,8 @@ public static class TurnReportAssets
         .page { max-width: none; padding: 28px 16px 48px; }
         .page .audit-intro, .page .small-note, .page .privacy-banner { max-width: 125ch; }
         .privacy-banner { border: 2px solid #b3261e; background: #fdecea; color: #410e0b; padding: 0.75rem 1rem; margin: 1rem 0; border-radius: 6px; }
-        .prompt { white-space: pre-wrap; word-break: break-word; min-width: 18rem; max-width: 40rem; font-size: 0.85em; }
-        .chain { white-space: nowrap; }
+        .prompt { white-space: pre-wrap; word-break: break-word; min-width: 14rem; max-width: 40rem; font-size: 0.85em; }
+        .chain .call, td.logged { white-space: nowrap; }
         td, th { vertical-align: top; }
         details summary { cursor: pointer; color: var(--text-dim); }
         details.user-group { margin: 1.25rem 0; border-top: 1px solid var(--line); padding-top: 0.5rem; }

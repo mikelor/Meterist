@@ -54,7 +54,7 @@ public class TurnReportRendererTests
 
         Assert.Contains("ann@example.test", html);
         Assert.Contains("model-logged", html);
-        Assert.Contains("model-a <span class=\"muted-dash\">(1,200/80)</span> &rarr; model-b <span class=\"muted-dash\">(2,000/300)</span>", html);   // in step order
+        Assert.Contains("<div class=\"call\">model-a <span class=\"muted-dash\">(1,200/80)</span></div><div class=\"call\">model-b <span class=\"muted-dash\">(2,000/300)</span></div>", html);   // one call to a line, in step order
         Assert.Contains("3,200 / 380", html);
         Assert.Contains(">9.5<", html);
         Assert.Contains("SUCCEEDED", html);

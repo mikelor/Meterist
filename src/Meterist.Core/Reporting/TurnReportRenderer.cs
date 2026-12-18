@@ -274,7 +274,7 @@ public static class TurnReportRenderer
             ? $"            <td title=\"{Encode(conversation)}\">{Encode(label)}</td>\n"
             : "            <td><span class=\"muted-dash\">-</span></td>\n");
         html.Append($"            <td>{Encode(turn.SelectionMode.ToString())}</td>\n");
-        html.Append($"            <td>{Encode(turn.AuditModel ?? "-")}{(turn.RequestedModel is { } req ? $"<br><span class=\"muted-dash\">asked for {Encode(req)}</span>" : string.Empty)}</td>\n");
+        html.Append($"            <td class=\"logged\">{Encode(turn.AuditModel ?? "-")}{(turn.RequestedModel is { } req ? $"<br><span class=\"muted-dash\">asked for {Encode(req)}</span>" : string.Empty)}</td>\n");
         html.Append($"            <td class=\"chain\">{Chain(turn)}</td>\n");
         html.Append(turn.Traced
             ? $"            <td class=\"figure tabular\">{turn.InputTokens.ToString("N0", Culture)} / {turn.OutputTokens.ToString("N0", Culture)}</td>\n"
@@ -339,10 +339,11 @@ public static class TurnReportRenderer
         var calls = turn.Steps.Where(s => s.Kind == TurnStepKind.GenerateContent).OrderBy(s => s.Ordinal).ToList();
         var chain = calls.Count == 0
             ? "<span class=\"muted-dash\">no model call</span>"
-            : string.Join(" &rarr; ", calls.Select(s =>
-                Encode(s.Name) + (s.InputTokens is { } i && s.OutputTokens is { } o
+            // One call to a line, in the order they ran: a long chain makes the cell taller, never wider.
+            : string.Concat(calls.Select(s =>
+                "<div class=\"call\">" + Encode(s.Name) + (s.InputTokens is { } i && s.OutputTokens is { } o
                     ? $" <span class=\"muted-dash\">({i.ToString("N0", Culture)}/{o.ToString("N0", Culture)}{Ended(s)})</span>"
-                    : string.Empty)));
+                    : string.Empty) + "</div>"));
 
         var others = turn.Steps.Where(s => s.Kind != TurnStepKind.GenerateContent).OrderBy(s => s.Ordinal).ToList();
         if (others.Count == 0)
