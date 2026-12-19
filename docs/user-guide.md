@@ -310,7 +310,9 @@ The only Gemini Enterprise charge seen for current tenants is the seat subscript
 the standard client report: counts of which models answered each tenant's captured turns in the report period, by selection mode, the
 model the log recorded, and the models that actually ran with their calls and tokens. It never shows a prompt, a person or a price, sits
 outside every spend figure and projection, and does not change the report manifest, so report-to-report comparisons are unaffected. It is
-off by default because the client report goes to the client and evaluation traffic may not belong in it.
+off by default because the client report goes to the client and evaluation traffic may not belong in it. `scripts/Generate-ClientReports.ps1` writes a
+month-to-date report with this section for each tenant, in its own `model-usage` folder, beside the weekly and monthly reports
+([how](client-report-generation.md#generating-the-whole-set-with-one-command)).
 
 **Removing stored turns.** The database holds prompt text in plain form (DPAPI protects only the stored credential), so `turns purge` is how
 you remove it:
