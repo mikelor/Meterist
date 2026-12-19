@@ -165,6 +165,12 @@ function New-Report([string]$Name, [string[]]$ReportTenants, [string]$ReportFrom
     Add-ReportResult $Name $Path $code
 }
 
+# Meterist writes UTF-8 (the box-drawing tables). The output of the commands below is read back through the console's output encoding, which on Windows
+# is an OEM code page by default and turns the table borders into "ΓöÇ". So read it as UTF-8, and put the setting back when the script ends.
+$previousEncoding = [Console]::OutputEncoding
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+try {
+
 Write-Host ("Reports for {0}, {1} to {2}; month so far from {3}.`n" -f ($Tenants -join ", "), $From, $To, $monthStartText)
 
 if (-not $DryRun) {
@@ -222,3 +228,7 @@ Write-Host "These files hold client data: keep them under the git-ignored artifa
 if (($results | Where-Object { $_.Status -eq "FAILED" }).Count -gt 0) { exit 1 }
 if (($results | Where-Object { $_.Status -eq "written, a figure fell" }).Count -gt 0) { exit 2 }
 exit 0
+}
+finally {
+    [Console]::OutputEncoding = $previousEncoding
+}

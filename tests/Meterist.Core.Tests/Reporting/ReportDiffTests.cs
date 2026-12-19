@@ -520,6 +520,21 @@ public class ReportDiffTests
     }
 
     [Fact]
+    public void TheSectionHeader_GivesThePreviousReportsTimeInUtc_WhetherItWasReadBackAsUtcOrAsLocalTime()
+    {
+        // A manifest keeps the time in the writer's local zone with its offset, and reading it back gives a local DateTime; the header labels the time UTC.
+        var utc = new DateTime(2026, 12, 9, 1, 5, 0, DateTimeKind.Utc);
+        var diff = ReportDiffer.Compare(Closed(Week(W1, 1m, 1m)), Closed(Week(W1, 1m, 1m)));
+
+        foreach (var previous in new[] { utc, utc.ToLocalTime(), TimeZoneInfo.ConvertTimeFromUtc(utc, TimeZoneInfo.FindSystemTimeZoneById("UTC")) })
+        {
+            var html = new StringBuilder();
+            ReportDiffRenderer.Render(html, diff with { PreviousGeneratedAt = previous });
+            Assert.Contains("the report generated 2026-12-09 01:05 UTC", html.ToString());
+        }
+    }
+
+    [Fact]
     public void TheSection_SaysNothingMovedWhenNothingDid_AndListsDecreasesWhenTheyDid()
     {
         var clean = new StringBuilder();
