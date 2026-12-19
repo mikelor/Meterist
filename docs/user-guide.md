@@ -81,6 +81,15 @@ what that file needs to contain.
    `gcp_billing_export_v1_XXXXXX_XXXXXX_XXXXXX` (your billing account ID,
    dashes replaced with underscores). Note the exact table name.
 
+**What the service account needs, by feature.** One service account per tenant does all of this; grant only what you use. The billing export and the
+Gemini Enterprise app are often in the same project and can be in different ones.
+
+| For | Grant the service account | On the project that owns |
+| --- | --- | --- |
+| Spend extraction (required) | `roles/bigquery.dataViewer` and `roles/bigquery.user` | the billing export dataset |
+| The licence roster (optional) | a custom role holding only `discoveryengine.userStores.listUserLicenses`, made by a script ([below](#the-licence-roster-the-permission-step-by-step)) | the Gemini Enterprise app |
+| Turn capture (optional, test tenants only) | `roles/logging.viewer`, `roles/cloudtrace.user` and `roles/discoveryengine.viewer` | the Gemini Enterprise app |
+
 **Build the credential file.** Meterist's Gemini credential is a small JSON
 object that nests the downloaded service account key *inside* it — build
 it with PowerShell rather than by hand to avoid JSON-escaping mistakes:
@@ -110,9 +119,9 @@ the text of the key file, or has an `AppId` or project id with characters Google
 project, and `PromptCapture` on (which stores prompt text, test tenants only). A credential stored before this check is not re-checked.
 
 **Optional: the licence roster (who holds a Gemini licence).** The roster reads Google's Discovery Engine user licence list,
-which is a different API from the billing export and may be in a different project. To turn it on, add up to three more
-fields to the credential before storing it; a credential without `DiscoveryEngineProjectId` keeps working for billing and the
-roster is simply reported as *Skipped* ("not set up"):
+which is a different API from the billing export and may be in a different project. Turning it on takes two steps. **Step 1: the
+credential.** Add up to three more fields to the credential before storing it; a credential without `DiscoveryEngineProjectId` keeps
+working for billing and the roster is simply reported as *Skipped* ("not set up"):
 
 ```powershell
 $credential = @{
@@ -126,13 +135,64 @@ $credential = @{
 }
 ```
 
-The service account needs a role that includes the `discoveryengine.userStores.listUserLicenses` permission on that project
-(for example a Discovery Engine viewer or admin role; Google's reference names the permission but not a role), and the Discovery
-Engine API must be enabled there. This reading is built from Google's reference and has **not** yet been run against a live
-tenant: the user store id (`default_user_store`) and the regional host are the assumptions to confirm on the first
-`roster snapshot --dry-run`. A `404` names the settings to check; a `403` names the permission.
+**Step 2: the permission.** The service account needs the `discoveryengine.userStores.listUserLicenses` permission on that project, and the Discovery
+Engine API must be enabled there. There is no ready-made read-only role for it, so it is granted through a custom role; the
+[step-by-step below](#the-licence-roster-the-permission-step-by-step) has a script for it and how to check it.
 
-**Optional: model-selection evaluation (turn capture).** For a **test tenant**, Meterist can capture each assistant turn (the
+#### The licence roster: the permission, step by step
+
+Google offers **no read-only role** that includes `discoveryengine.userStores.listUserLicenses`. Listing every predefined role's permissions
+(December 2026) found it only in the admin and editor roles (`roles/discoveryengine.admin`, `roles/discoveryengine.editor`,
+`roles/discoveryengine.agentspaceAdmin`, `roles/discoveryengine.agentspaceEditor`); Discovery Engine *viewer* does not include it. Rather than give
+the service account an admin role, create a **custom role with only that permission** and bind the service account to it. Two scripts do this; they
+do the same thing, so use whichever shell you have the `gcloud` CLI in (the bash one also needs `jq`, only to read the credential file):
+
+```powershell
+./scripts/Grant-GeminiRosterPermission.ps1 -Project your-gemini-project -CredentialFile .\env\your-tenant-gemini-credentials.json -Account you@example.com
+```
+
+```bash
+./scripts/grant-gemini-roster-permission.sh --project your-gemini-project --credential-file ./env/your-tenant-gemini-credentials.json --account you@example.com
+```
+
+- **`-Project` / `--project`** is the project that owns the Gemini Enterprise app (the credential's `DiscoveryEngineProjectId`).
+- **The service account** is read from the tenant's credential file (only its email; the key is never printed), or pass `-ServiceAccount` /
+  `--service-account` with the email instead.
+- **It changes IAM in the Google project**, so it must run as a Google account that may create roles and edit the project's IAM policy (a project
+  Owner, for example), which is usually **not** the account Meterist uses. If your active `gcloud` account belongs to another organisation (a consultant
+  with several clients often has one), pass `-Account` / `--account` with the right one after `gcloud auth login --no-activate`. A "permission denied" on
+  `iam.roles.create` means the account used has no rights on that project.
+- **Look first with `-DryRun` / `--dry-run`**: it prints the `gcloud` commands and runs nothing.
+- **It is safe to run twice**: an existing role (`meteristLicenceRosterReader`, change it with `-RoleId` / `--role-id`) is reused and a binding that is
+  already there is left alone. `-Remove` / `--remove` takes the binding off again and leaves the role in the project.
+
+Without the scripts, the same thing by hand (replace the project and the service account's email):
+
+```bash
+gcloud iam roles create meteristLicenceRosterReader --project=your-gemini-project --title="Meterist licence roster reader" --description="List Gemini Enterprise user licences (read-only)" --permissions=discoveryengine.userStores.listUserLicenses --stage=GA
+gcloud projects add-iam-policy-binding your-gemini-project --member="serviceAccount:name@your-gemini-project.iam.gserviceaccount.com" --role="projects/your-gemini-project/roles/meteristLicenceRosterReader" --condition=None
+```
+
+IAM can take a couple of minutes to apply. Then **check it** (this stores nothing):
+
+```powershell
+dotnet run --project src/Meterist.Cli -- roster snapshot --tenant <your-tenant-id> --vendor gemini-enterprise --dry-run
+```
+
+- `Would store the snapshot: N added.` means it works. Because a licence record has no role, the summary line counts people **by licence state**
+  (for example `ASSIGNED 3, NO_LICENSE 1`), not by role as for Claude and ChatGPT.
+- A **`403`** means the permission is not there yet (wait a couple of minutes), was granted to a different project or service account than the
+  credential uses, or the Discovery Engine API is not enabled in that project.
+- A **`404`** names the settings to check: `DiscoveryEngineProjectId`, `DiscoveryEngineLocation` and `UserStoreId`.
+- Without the permission the roster is a **failure**, not a skip, so the [daily run](#running-extraction-on-a-schedule) would end with exit code `4` until it
+  is granted. A tenant with no Gemini credential, or one with no `DiscoveryEngineProjectId`, is skipped instead.
+
+This was run against live test tenants on 2026-12-19 with `DiscoveryEngineLocation` set to `us`, the default user store `default_user_store` and the project
+id (not its number); all three worked.
+
+#### Optional: model-selection evaluation (turn capture)
+
+For a **test tenant**, Meterist can capture each assistant turn (the
 user, whether Auto or an explicit model chose, the models that ran and their tokens) to evaluate how the engine picks a model.
 This is evaluation data, not billing (epic #120); `turns pull` (below) stores it. Add two fields
 to the same credential:
@@ -1027,7 +1087,8 @@ last-active date, so who is idle is worked out later by comparing the roster wit
 
 **Gemini Enterprise** has a roster too (`--vendor gemini-enterprise`), but only once its credential carries the Discovery
 Engine settings described in the [Gemini section](#gemini-enterprise); until then `roster snapshot-all` shows it as
-*Skipped*. Its list is a **licence list**, not just seat holders: each person's seat type is their licence state
+*Skipped*. Once they are there, its service account also needs the [roster permission](#the-licence-roster-the-permission-step-by-step) (the Gemini
+section has a script for it): without it the snapshot is a **failure** (a `403`), not a skip. Its list is a **licence list**, not just seat holders: each person's seat type is their licence state
 (`ASSIGNED`, `NO_LICENSE`, `NO_LICENSE_ATTEMPTED_LOGIN`, `BLOCKED`). Only `ASSIGNED` people count as seats in `audit seats`
 and can be idle; people with no licence are listed in the roster and in the audit's seat-type breakdown but are not
 seats, and the audit notes how many **tried to sign in without a licence** (demand your licences do not cover). Google's
@@ -1043,7 +1104,7 @@ dotnet run --project src/Meterist.Cli -- roster show --tenant <your-tenant-id> -
 ```
 
 - **`roster snapshot`** fetches the member list and stores it as a snapshot dated today (UTC). `--dry-run` shows the
-  member count by role and what would change, writing nothing. Taking another snapshot the same day replaces that
+  member count by role (for Gemini, which has no roles, by licence state) and what would change, writing nothing. Taking another snapshot the same day replaces that
   day's; earlier days are kept.
 - **`roster show`** prints a stored snapshot, by name and email with each member's role and when they were added, and
   says how many snapshots are stored. `--on-or-before 2026-10-31` shows the latest one taken on or before a date.
@@ -1182,6 +1243,13 @@ into a log file. Run `audit seats` by hand when you change seats and now and the
   If the machine was off at the scheduled time, it runs at the next
   opportunity.
 - It runs through *yesterday*, because today's data isn't complete yet.
+- **To catch up after a gap, or the first time, run it by hand:** `& .\scripts\RunScheduledExtraction.ps1`. It re-pulls the whole window from
+  `2026-07-01` and fills any missing days, and extraction is an upsert, so repeating it is safe. [`audit coverage`](#checking-for-missing-days) shows what
+  is missing before you do, and the run's own coverage check shows that nothing still is.
+- **Check that the task is registered and ran:** `Get-ScheduledTask -TaskName 'Meterist daily extraction' | Get-ScheduledTaskInfo | Format-List LastRunTime, LastTaskResult, NextRunTime, NumberOfMissedRuns`
+  (a `LastTaskResult` of `0` is clean; any other number is the sum in the table above). The dated log is in `%LOCALAPPDATA%\Meterist\logs`.
+- **A tenant with a Gemini Discovery Engine setting needs the [roster permission](#the-licence-roster-the-permission-step-by-step) first.** Until it is
+  granted, every run ends with code `4` (a roster snapshot failed) even though extraction is fine.
 - Tenants default to `zelleri` and `ecosync`. Pass `-Tenants` to
   `RunScheduledExtraction.ps1` (or edit the default) to add a new one once its
   credentials are stored.
@@ -1208,6 +1276,10 @@ failures. Skipped and not-implemented vendors don't count as failures.
   collecting nothing. Run as the original account, or store each vendor's credential again with `credentials set`
   (a `set` always works, even over an unreadable file; any other vendor's credential in that file is lost and must be
   set again).
+- **A Gemini roster snapshot fails with `403`.** The service account lacks `discoveryengine.userStores.listUserLicenses` on the project in
+  `DiscoveryEngineProjectId`, or the Discovery Engine API is off there. Run `scripts/Grant-GeminiRosterPermission.ps1` (or the `.sh`), as a Google account that
+  may edit that project's IAM, and wait a couple of minutes; see [the permission, step by step](#the-licence-roster-the-permission-step-by-step). A `404`
+  instead means a wrong project, location or user store id in the credential.
 - **Debug logging is on by default** ([`appsettings.json`](../src/Meterist.Cli/appsettings.json)
   sets `Meterist` categories to `Debug`, while quieting EF Core's own very
   chatty SQL command logging down to `Warning`). This shows the exact

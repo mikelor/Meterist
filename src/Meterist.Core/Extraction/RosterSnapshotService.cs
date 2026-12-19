@@ -5,6 +5,10 @@ using Meterist.Core.Vendors;
 namespace Meterist.Core.Extraction;
 
 /// <summary>What taking a roster snapshot found, and what it stored (or, for a dry run, would store).</summary>
+/// <param name="RoleCounts">
+/// How many members there are under each label of the summary line: their role or, for a vendor with no roles, their seat type
+/// (see <see cref="RosterSnapshotService.BreakdownLabel"/>).
+/// </param>
 /// <param name="EmptyNotStored">
 /// The vendor's list was legitimately empty (a licence list nobody is on yet), so nothing was stored: an empty snapshot would
 /// read as everyone having left, and the latest earlier snapshot, if any, stays the latest.
@@ -31,6 +35,16 @@ public sealed class RosterSnapshotService
         _repository = repository;
         _timeProvider = timeProvider ?? TimeProvider.System;
     }
+
+    /// <summary>
+    /// The label a member is counted under in the roster summary: the member's role, or, for a vendor that has no roles, their seat type, or
+    /// <c>(none)</c> when neither is set. Gemini's licence list has no role, only a licence state (kept as the seat type), so it is summarised by
+    /// that state; a vendor that has roles is grouped by role exactly as before.
+    /// </summary>
+    public static string BreakdownLabel(string? role, string? seatType) =>
+        !string.IsNullOrWhiteSpace(role) ? role
+        : !string.IsNullOrWhiteSpace(seatType) ? seatType
+        : "(none)";
 
     /// <exception cref="InvalidOperationException">
     /// The vendor has no roster source, the source could not read the member list (a rejected key, a rate limit or
@@ -101,7 +115,7 @@ public sealed class RosterSnapshotService
             : await _repository.ReplaceSnapshotAsync(tenantId, vendorId, date, records, cancellationToken).ConfigureAwait(false);
 
         var roles = records
-            .GroupBy(r => string.IsNullOrWhiteSpace(r.Role) ? "(none)" : r.Role!, StringComparer.Ordinal)
+            .GroupBy(r => BreakdownLabel(r.Role, r.SeatType), StringComparer.Ordinal)
             .OrderBy(g => g.Key, StringComparer.Ordinal)
             .ToDictionary(g => g.Key, g => g.Count());
 

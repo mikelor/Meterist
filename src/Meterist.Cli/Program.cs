@@ -865,7 +865,7 @@ static Command BuildRosterCommand(IHost host)
         AnsiConsole.MarkupLine(
             $"  {snapshot.Members.Count} member(s): "
             + string.Join(", ", snapshot.Members
-                .GroupBy(m => string.IsNullOrWhiteSpace(m.Role) ? "(none)" : m.Role!, StringComparer.Ordinal)
+                .GroupBy(m => RosterSnapshotService.BreakdownLabel(m.Role, m.SeatType), StringComparer.Ordinal)
                 .OrderBy(g => g.Key, StringComparer.Ordinal)
                 .Select(g => $"{Markup.Escape(g.Key)} {g.Count()}")) + ".");
         return 0;

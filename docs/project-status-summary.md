@@ -20,7 +20,7 @@ audits it, and produces reports for several client organizations (tenants).
 | Claude Enterprise | ✅ Live-verified for both tenants | Seat fee from the rate configuration plus native per-user dollar usage from the Analytics API (`/analytics/cost`, with a setting to fall back to the older endpoint). For one tenant, a month's extracted usage matched the invoiced "extra usage units" line exactly, and the seat-fee proration matched the annual contract math. Also: the member roster, vendor-reported active users and seat counts, per-person activity, and spend-limit snapshots |
 | Claude API Platform | ✅ Live-verified | Real dollar cost from the analytics API, attributed per person where personal or service-account keys are used (legacy workspace keys attribute only to the key). Pure usage pricing, so no seat fee, and a day with no usage has no record |
 | ChatGPT Enterprise | ✅ Live-verified | Seat fee plus usage. The Daily Usage API (per user, per day) is the source of record, and a stored usage figure is never lowered by a later pull. The `COSTS` compliance-log export, which keeps about 29 days, is a cross-check over the most recent days. Also: the member roster and spend controls |
-| Gemini Enterprise | ✅ Live-verified for spend | Aggregate SKU-level dollars from the BigQuery billing export, with a per-kind breakdown (tax and support recorded but never counted). The licence roster is built from Google's reference but not yet run live. Per-turn model and prompt capture for evaluation (not billing) is planned as epic #120, reading the user-activity log and Cloud Trace directly with no change to the client's project |
+| Gemini Enterprise | ✅ Live-verified for spend | Aggregate SKU-level dollars from the BigQuery billing export, with a per-kind breakdown (tax and support recorded but never counted). The licence roster has been read live on two test tenants (it needs one permission, set up with a script; see the user guide), but its counts have not yet been checked against the console. Per-turn model and prompt capture for evaluation (not billing) is planned as epic #120, reading the user-activity log and Cloud Trace directly with no change to the client's project |
 
 **Multi-tenancy is proven, not just designed.** Two real tenants each have independently configured, DPAPI-encrypted
 credentials, rates and data in one shared database, confirmed through live extraction runs and not only unit tests.
@@ -96,7 +96,7 @@ command (#9) and the split by model or workspace (#4).
 
 1. **When a contract term ends, enter the renewal.** Run `rates set --effective-from <renewal date>` before the next report,
    or the old rate keeps accruing past the term and the seat projection keeps using it.
-2. **Run the Gemini licence roster live** for a tenant, check it against the console, and record the result.
+2. **Check the Gemini licence roster against the console** for a tenant and record the result (it reads live on two tenants; the counts have not been compared yet).
 3. **Work through the assumptions checklist (#72)** as live data allows; four items still need it.
 4. **Decide the Trend handling (#106)** before quoting Trend figures for a vendor whose usage has stopped.
 5. **Decide whether to build the vendor-total reconciliation (#9)** once a tolerance per vendor is agreed.

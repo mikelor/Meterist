@@ -941,7 +941,7 @@ not adopted.
     `NO_LICENSE_ATTEMPTED_LOGIN`); joined to the activity table it yields
     licensed-but-inactive users and an unmet-demand signal. Whether the
     object carries a last-login field: **yes, `lastLoginTime`** (see below).
-  - **Licence roster implemented (issue #37, 2026-11-22), from Google's reference, not yet run against a live tenant.**
+  - **Licence roster implemented (issue #37, 2026-11-22) and read live on two test tenants (2026-12-19).**
     `HttpGeminiUserLicenseRepository` reads `GET /v1/projects/{project}/locations/{location}/userStores/{userStore}/userLicenses`
     with the tenant's service account (`cloud-platform` scope), `pageSize=1000` and `nextPageToken`; a blank or repeated token,
     a record with no `userPrincipal` or a malformed body fails the snapshot instead of storing a partial roster. A record is
@@ -954,10 +954,15 @@ not adopted.
     (someone who had a licence and lost it is `NO_LICENSE`), so it is an unmet-demand signal.
     Settings beyond billing live in the stored credential: `DiscoveryEngineProjectId` (required; without it the roster is
     *Skipped*, not failed), `DiscoveryEngineLocation` (default `global`), `UserStoreId` (default `default_user_store`).
-    **Unverified, to confirm on the first live dry run:** the default user store id (Google's reference does not name one),
-    whether the project id or number is accepted, the regional host for `us`/`eu` (assumed `https://us-discoveryengine.googleapis.com/`;
-    the reference shows only global and us), a predefined role containing `discoveryengine.userStores.listUserLicenses`
-    (the reference names the permission only), and whether `X-Goog-User-Project` is needed.
+    **Confirmed on the first live dry runs (2026-12-19, two test tenants, location `us`):** the default user store id `default_user_store` works;
+    the project id (not the number) is accepted; the regional host `https://us-discoveryengine.googleapis.com/` is right for `us`; and no
+    `X-Goog-User-Project` header is needed. Before the permission was granted the list returned `403`. **The permission needs a custom role:** reading every
+    predefined role's permissions in one call (Google's IAM `roles.list` with `view=FULL`) found `discoveryengine.userStores.listUserLicenses` only in the
+    admin and editor roles (`roles/discoveryengine.admin`, `roles/discoveryengine.editor`, `roles/discoveryengine.agentspaceAdmin`,
+    `roles/discoveryengine.agentspaceEditor`), none of them read-only, and `roles/discoveryengine.viewer` is not among them. Meterist's setup scripts
+    (`scripts/Grant-GeminiRosterPermission.ps1` and `scripts/grant-gemini-roster-permission.sh`) create a one-permission custom role,
+    `meteristLicenceRosterReader`, and bind the service account to it (see the user guide). The roster summary groups members by role and a licence
+    record has none, so for Gemini it groups by licence state. Not yet done: comparing the roster's counts with the console.
     People with no licence are in the roster but are not seats: `RosterSeatTypes` keeps them out of the seat count and the idle
     list, and `audit seats` notes how many tried to sign in without a licence.
   - Per-user Gemini *dollars* remain unavailable from any documented source:
@@ -1077,8 +1082,9 @@ Meterist will keep both and overwrite neither. One 24-hour sample on a test tena
 run at least monthly, and rows already stored are never degraded by a later, thinner read.
 
 **Roles.** Google's usage-audit page says reading the log needs Logs Viewer (`roles/logging.viewer`) and enabling it needs
-a Discovery Engine admin role. A Trace read role (probably `roles/cloudtrace.user`) and a Discovery Engine viewer role for
-reading the Engine settings are assumed, not confirmed. If the log sits in a log type or bucket that needs private-log access, `roles/logging.privateLogViewer` may also be required. **Unverified; to settle with the real least-privilege service account.**
+a Discovery Engine admin role. **Confirmed live (2026-12-18):** a service account holding `roles/logging.viewer`, `roles/cloudtrace.user` and `roles/discoveryengine.viewer` read the audit log,
+the traces and the Engine settings on a test tenant (the same account also held the BigQuery roles). Whether `roles/logging.privateLogViewer` would ever be needed was
+not tested, because the reads succeeded without it.
 
 **User identity under workforce identity federation.** Google's IAM audit examples show the workforce principal as
 `principal://iam.googleapis.com/locations/global/workforcePools/<pool>/subject/<id>`, and `principalEmail` as an email.
