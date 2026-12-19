@@ -2,7 +2,8 @@
 .SYNOPSIS
     Generates every client report in one go: for each tenant a weekly report and a monthly
     report over the whole window, and a month-to-date report that includes the Model usage
-    section. Optionally refreshes the stored assistant turns first.
+    section, and optionally the prompt-level evaluator report for the month so far. Optionally
+    refreshes the stored assistant turns first.
 
 .DESCRIPTION
     For each tenant (default zelleri and ecosync) it writes, to the output folder (default
@@ -14,6 +15,10 @@
                                                the month so far (the month that -To is in, from
                                                its first day to -To), with the opt-in Model usage
                                                section (counts only: no prompt, no person)
+      evaluation\turns-<tenant>-<to>-mtd.html   with -EvaluatorReports only: the evaluator report
+                                               (`turns report`) for the same month so far, one
+                                               row per assistant turn with its user, models and
+                                               prompt. Never for a client.
 
     <to> is the -To date as yyyy-MM-dd. -To defaults to yesterday, the last complete day. The
     reports only read the database: run RunScheduledExtraction.ps1 first (the daily task does)
@@ -28,14 +33,17 @@
       * The month-to-date reports go in their own folder (model-usage), so their short windows
         never become the baseline of the full reports.
 
-    The Model usage section reads the assistant turns already stored (`turns pull`), which the
-    daily run does not refresh. Add -PullTurns to run `turns pull` for the month so far first;
+    The Model usage section and the evaluator reports read the assistant turns already stored
+    (`turns pull`), which the daily run does not refresh. Add -PullTurns to run `turns pull` for
+    the month so far first;
     that reads Google's logs and traces (slow when a tenant has many turns, and it waits out
     Google's read quota), so it is off by default. A tenant with no turn capture set up makes the
     pull fail, which is reported but does not stop the reports.
 
     The reports hold client financial data, and the model-usage ones hold counts of a client's
-    assistant use: they stay under the git-ignored artifacts folder and are never committed.
+    assistant use: they stay under the git-ignored artifacts folder and are never committed. The
+    evaluator reports hold user identities and prompt text: they are for the evaluation team
+    only and must never be sent to a client.
 
     Exit code: 0 when everything was written, 1 when a report could not be generated, 2 when
     every report was written but -FailOnDecrease found a figure that fell since the last report.
@@ -53,10 +61,16 @@
     Output folder. Defaults to the repo's artifacts folder.
 
 .PARAMETER PullTurns
-    Run `turns pull` for each tenant for the month so far before the model-usage reports.
+    Run `turns pull` for each tenant for the month so far before the model-usage and evaluator
+    reports.
+
+.PARAMETER EvaluatorReports
+    Also write the evaluator report (`turns report`) for each tenant for the month so far, to
+    the evaluation folder. It holds user identities and prompts: never send it to a client.
 
 .PARAMETER SkipModelUsage
-    Leave out the month-to-date model-usage reports (and any turn pull).
+    Leave out the month-to-date model-usage reports. (A turn pull still runs with -PullTurns
+    when -EvaluatorReports is given.)
 
 .PARAMETER FailOnDecrease
     Exit with code 2 when a report shows a figure that fell since the previous report. The
@@ -70,6 +84,9 @@
 
 .EXAMPLE
     ./scripts/Generate-ClientReports.ps1 -PullTurns -To 2026-12-31
+
+.EXAMPLE
+    ./scripts/Generate-ClientReports.ps1 -PullTurns -EvaluatorReports
 #>
 param(
     [string[]]$Tenants = @("zelleri", "ecosync"),
@@ -77,6 +94,7 @@ param(
     [string]$To = (Get-Date).AddDays(-1).ToString("yyyy-MM-dd"),
     [string]$OutDir = (Join-Path $PSScriptRoot "..\artifacts"),
     [switch]$PullTurns,
+    [switch]$EvaluatorReports,
     [switch]$SkipModelUsage,
     [switch]$FailOnDecrease,
     [switch]$DryRun
@@ -115,6 +133,7 @@ if ($monthStart -lt $fromDay) { $monthStart = $fromDay }
 $monthStartText = $monthStart.ToString("yyyy-MM-dd", $culture)
 $outDirFull = [System.IO.Path]::GetFullPath($OutDir)
 $modelUsageDir = Join-Path $outDirFull "model-usage"
+$evaluationDir = Join-Path $outDirFull "evaluation"
 
 # The newest earlier report of one tenant: the manifest Meterist itself would pick for it. Chosen up front, so that
 # a report generated later in this run can never be mistaken for "the previous report".
@@ -147,11 +166,11 @@ function Invoke-Meterist([string[]]$CliArgs) {
     return $LASTEXITCODE
 }
 
-function Add-ReportResult([string]$Name, [string]$Path, [int]$ExitCode) {
+function Add-ReportResult([string]$Name, [string]$Path, [int]$ExitCode, [bool]$CanDecrease = $true) {
     $written = (-not $DryRun) -and (Test-Path -LiteralPath $Path) -and ((Get-Item -LiteralPath $Path).LastWriteTime -ge $startedAt)
     $status = if ($DryRun) { "dry run" }
         elseif ($ExitCode -eq 0) { "written" }
-        elseif ($FailOnDecrease -and $written) { "written, a figure fell" }
+        elseif ($CanDecrease -and $FailOnDecrease -and $written) { "written, a figure fell" }
         else { "FAILED" }
     $results.Add([pscustomobject]@{ Report = $Name; Status = $status; File = (Split-Path -Leaf $Path) })
 }
@@ -198,7 +217,7 @@ foreach ($tenant in $Tenants) {
     New-Report "$tenant monthly" @($tenant) $From (Join-Path $outDirFull "$tenant-$To-monthly.html") (@("--period", "month") + $compare)
 }
 
-if (-not $SkipModelUsage) {
+if ((-not $SkipModelUsage) -or $EvaluatorReports) {
     if ($PullTurns) {
         # Google keeps 30 days of logs and traces, so a pull never starts earlier than 29 days back.
         $pullSince = [datetime]::UtcNow.Date.AddDays(-29)
@@ -206,16 +225,30 @@ if (-not $SkipModelUsage) {
         foreach ($tenant in $Tenants) {
             Write-Host "`n=== Refreshing $tenant's assistant turns from $($pullSince.ToString('yyyy-MM-dd', $culture)) ===" -ForegroundColor Cyan
             $pullCode = Invoke-Meterist @("turns", "pull", "--tenant", $tenant, "--since", $pullSince.ToString("yyyy-MM-dd", $culture))
-            if ($pullCode -ne 0) { Write-Host "The turn pull for $tenant failed (above); the model usage uses the turns already stored." -ForegroundColor Yellow }
+            if ($pullCode -ne 0) { Write-Host "The turn pull for $tenant failed (above); the reports below use the turns already stored." -ForegroundColor Yellow }
         }
     }
     else {
-        Write-Host "`nModel usage reads the assistant turns already stored; add -PullTurns to refresh them from Google first." -ForegroundColor DarkGray
+        Write-Host "`nThe model-usage and evaluator reports read the assistant turns already stored; add -PullTurns to refresh them from Google first." -ForegroundColor DarkGray
     }
+}
 
+if (-not $SkipModelUsage) {
     foreach ($tenant in $Tenants) {
         Write-Host "`n=== $tenant model usage, $monthStartText to $To ===" -ForegroundColor Cyan
         New-Report "$tenant model usage (month so far)" @($tenant) $monthStartText (Join-Path $modelUsageDir "$tenant-$To-model-usage-mtd.html") @("--period", "week", "--include-model-usage")
+    }
+}
+
+if ($EvaluatorReports) {
+    # The same days as the month-to-date reports: from the first of the month up to the end of -To (the end of a turn window is exclusive).
+    $until = $toDay.AddDays(1).ToString("yyyy-MM-dd", $culture)
+    foreach ($tenant in $Tenants) {
+        Write-Host "`n=== $tenant evaluator report, $monthStartText to $To (holds prompts and user identities) ===" -ForegroundColor Cyan
+        $path = Join-Path $evaluationDir "turns-$tenant-$To-mtd.html"
+        # -Force overwrites an earlier run's file of the same name, as the other reports do.
+        $code = Invoke-Meterist @("turns", "report", "--tenant", $tenant, "--since", $monthStartText, "--until", $until, "--out", $path, "--force")
+        Add-ReportResult "$tenant evaluator report (month so far)" $path $code $false
     }
 }
 
@@ -223,6 +256,7 @@ Write-Host "`n=== Summary ===" -ForegroundColor Cyan
 $results | Format-Table -AutoSize | Out-Host
 Write-Host "Reports: $outDirFull"
 if (-not $SkipModelUsage) { Write-Host "Model usage: $modelUsageDir" }
+if ($EvaluatorReports) { Write-Host "Evaluator: $evaluationDir (user identities and prompts: for the evaluation team only, never for a client)" }
 Write-Host "These files hold client data: keep them under the git-ignored artifacts folder."
 
 if (($results | Where-Object { $_.Status -eq "FAILED" }).Count -gt 0) { exit 1 }

@@ -41,23 +41,27 @@ For each tenant (default `zelleri` and `ecosync`) this writes, under `artifacts/
 | `<tenant>-<to>.html` | the weekly report, from `-From` (default 2026-07-01) to `<to>` |
 | `<tenant>-<to>-monthly.html` | the same window with the spend table grouped by calendar month (`--period month`) |
 | `model-usage/<tenant>-<to>-model-usage-mtd.html` | the **month so far** (the month `<to>` is in, from its first day to `<to>`) with the opt-in [Model usage](#model-usage-opt-in) section |
+| `evaluation/turns-<tenant>-<to>-mtd.html` | **only with `-EvaluatorReports`**: the prompt-level evaluator report (`turns report`) for the same month so far |
 
 `<to>` is `-To`, which defaults to **yesterday**, the last complete day. The reports only read the database, so let the
 [daily run](user-guide.md#running-extraction-on-a-schedule) (or `RunScheduledExtraction.ps1`) store the days first. The script builds once, runs
 `audit coverage` over the window and prints any missing day (a gap on a seat-priced vendor understates the totals; the reports are still generated),
-generates the reports, and ends with a table of what was written. Options: `-Tenants`, `-From`, `-To`, `-OutDir`, `-PullTurns`, `-SkipModelUsage`,
-`-FailOnDecrease` and `-DryRun` (print the commands and run nothing).
+generates the reports, and ends with a table of what was written. Options: `-Tenants`, `-From`, `-To`, `-OutDir`, `-PullTurns`, `-EvaluatorReports`,
+`-SkipModelUsage`, `-FailOnDecrease` and `-DryRun` (print the commands and run nothing).
 
 - **The comparison with the last report is pinned.** Before it generates anything, the script picks each tenant's newest earlier manifest (the one
   Meterist itself would choose, for that tenant alone) and passes it as `--compare-to` to both that tenant's weekly and monthly report. Left to
   the default, the monthly report would be compared with the weekly one written seconds earlier and show nothing changed.
 - **The month-to-date reports live in their own `model-usage` folder** so that their short windows never become the baseline of the full reports
   (the baseline is the newest manifest in the output folder). Their own comparison chain is the previous month-to-date reports.
-- **The Model usage section reads the assistant turns already stored**, which the daily run does not refresh. `-PullTurns` first runs `turns pull`
+- **The Model usage section and the evaluator reports read the assistant turns already stored**, which the daily run does not refresh. `-PullTurns` first runs `turns pull`
   for each tenant from the start of the month (never earlier than Google's 30 days). It reads Google's logs and traces, which is slow for a tenant with
   many turns and waits out Google's read quota, so it is off by default; a tenant with no turn capture set up fails the pull, which is reported but does not stop the reports.
-  The month-to-date file is a complete report of the month so far with that section added, not the prompt-level evaluator report (`turns report`), which is a
-  different report and is not part of this script.
+  The month-to-date file is a complete report of the month so far with that section added.
+- **`-EvaluatorReports` adds the prompt-level evaluator report** (`turns report`, see the [user guide](user-guide.md)) for each tenant, for the same days as the
+  month-to-date reports, to an `evaluation` folder beside them, overwriting an earlier run's file of the same name. **It holds user identities and prompt text: it is for the evaluation
+  team only and must never be sent to a client.** A report of more than about 3,000 turns is large and slow to open (the dashboard at its top still covers every turn). With
+  `-PullTurns` the turns are refreshed first, even when `-SkipModelUsage` leaves the model-usage reports out.
 - **Exit code:** `0` when every report was written, `1` when one could not be generated, `2` when all were written but `-FailOnDecrease` found a figure that fell since
   the last report.
 - The files hold client data (and the model-usage ones counts of a client's assistant use): they stay under the git-ignored `artifacts/` folder.
