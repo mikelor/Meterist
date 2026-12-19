@@ -37,6 +37,37 @@ public class RosterSnapshotServiceTests
     }
 
     [Fact]
+    public async Task Take_CountsAVendorWithNoRoles_ByItsLicenceState_AndKeepsRoleFirstWhereThereIsOne()
+    {
+        var repo = new FakeRepository();
+        var service = Service(repo,
+        [
+            new VendorMember { Id = "g1", SeatType = "ASSIGNED" },
+            new VendorMember { Id = "g2", SeatType = "ASSIGNED" },
+            new VendorMember { Id = "g3", SeatType = "NO_LICENSE" },
+            new VendorMember { Id = "c1", Role = "owner", SeatType = "ASSIGNED" },    // a role wins over the seat type
+            new VendorMember { Id = "n1" },
+        ]);
+
+        var outcome = await service.TakeAsync("t1", Vendor, dryRun: true, TestContext.Current.CancellationToken);
+
+        Assert.Equal(2, outcome.RoleCounts["ASSIGNED"]);
+        Assert.Equal(1, outcome.RoleCounts["NO_LICENSE"]);
+        Assert.Equal(1, outcome.RoleCounts["owner"]);
+        Assert.Equal(1, outcome.RoleCounts["(none)"]);
+        Assert.Equal(4, outcome.RoleCounts.Count);
+    }
+
+    [Theory]
+    [InlineData("owner", "Premium", "owner")]
+    [InlineData(null, "ASSIGNED", "ASSIGNED")]
+    [InlineData("  ", "ASSIGNED", "ASSIGNED")]
+    [InlineData(null, null, "(none)")]
+    [InlineData("", "  ", "(none)")]
+    public void BreakdownLabel_IsTheRole_ThenTheSeatType_ThenNone(string? role, string? seatType, string expected) =>
+        Assert.Equal(expected, RosterSnapshotService.BreakdownLabel(role, seatType));
+
+    [Fact]
     public async Task Take_CarriesEveryFieldFromTheVendorMemberToTheStoredRecord()
     {
         var repo = new FakeRepository();

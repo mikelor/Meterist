@@ -171,7 +171,7 @@ Status key: ✅ delivered · 🟡 partly delivered · 🔵 open (issue number wh
 
 ### Gemini Enterprise (epic #33)
 
-Sprint 4: ✅ the licence roster (#37, built from Google's reference, not yet run live), 🔵 adoption metrics
+Sprint 4: ✅ the licence roster (#37, read live on two test tenants 2026-12-19; counts not yet checked against the console), 🔵 adoption metrics
 (#38) and an estimated per-user cost from token share (#39, now deferred: no per-user token-driven Gemini charge has been
 identified, so there is nothing to allocate). Per-user Gemini dollars will always be labelled estimated.
 The log-sink spike (#36) is replaced by a docs close-out: Meterist will read the Cloud Logging user-activity log and

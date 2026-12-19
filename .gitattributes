@@ -1,0 +1,2 @@
+# Shell scripts must keep LF line endings: a CRLF checkout breaks them in WSL and Git Bash.
+*.sh text eol=lf
