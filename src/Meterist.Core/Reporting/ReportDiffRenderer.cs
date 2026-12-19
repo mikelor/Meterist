@@ -29,8 +29,10 @@ public static class ReportDiffRenderer
             return;
         }
 
+        // A manifest keeps the time the report was generated in the writer's local zone, with its offset, and reads back as a local time: convert it before labelling it UTC.
+        var previousGeneratedAt = diff.PreviousGeneratedAt?.ToUniversalTime();
         html.Append(
-            $"    <p class=\"audit-intro\">Weekly totals against the report generated {diff.PreviousGeneratedAt:yyyy-MM-dd HH:mm} UTC "
+            $"    <p class=\"audit-intro\">Weekly totals against the report generated {previousGeneratedAt:yyyy-MM-dd HH:mm} UTC "
             + $"({diff.PreviousPeriodStart:yyyy-MM-dd} to {diff.PreviousPeriodEnd:yyyy-MM-dd}). A figure counts as moved past {Money(diff.Tolerance)}. "
             + "Stored usage is not supposed to fall, so a <b>decrease</b> is the one to explain before trusting this report.</p>\n");
 
