@@ -51,6 +51,7 @@ dotnet run --project src/Meterist.Cli -- extract --tenant <id> --from 2026-07-01
 dotnet run --project src/Meterist.Cli -- extract --tenant <id> --from 2026-07-01 --to 2026-07-31
 dotnet run --project src/Meterist.Cli -- audit coverage --tenant <id> --from 2026-07-01 --to 2026-07-31
 dotnet run --project src/Meterist.Cli -- report generate --tenant <id> --from 2026-07-01 --to 2026-07-31 --out artifacts/<name>.html   # add --period month|quarter|year to group the spend table
+./scripts/Generate-ClientReports.ps1                              # the usual set for every tenant: weekly, monthly and month-to-date model usage
 ```
 
 `--dry-run` queries the vendors and shows what would change without writing anything. `--tenant` is any string
