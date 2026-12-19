@@ -226,7 +226,13 @@ reads; `turns label` sets one afterwards on turns already stored, by the time Go
 The output is **counts and warnings only**, never a prompt or a user: turns read, how many had a trace, and anything worth knowing
 (observability off, prompts replaced by a placeholder because content logging is off, settings that could not be read). A turn with no
 trace is stored with its calls and tokens unknown, which usually means the trace had not arrived yet or traces are sampled; pulling again
-later fills it in. `turns pull` is separate from `extract` and is not part of the daily run. The turn clients (issues #123 and #124) will refuse a project, location or app id with anything but letters, digits and
+later fills it in. `turns pull` is separate from `extract` and is not part of the daily run. **To pull both tenants in one go**, run
+`./scripts/RunScheduledTurnPull.ps1`: it pulls the last 3 days for each tenant (`-LookbackDays` changes that, up to 29; use `-LookbackDays 29` once after a
+gap longer than the lookback), safe to repeat because the days overlap on purpose (a turn whose trace had not arrived yet is filled in by the next pull), one
+tenant failing does not stop the other, and it writes `turns-yyyy-MM-dd.log` beside the extraction logs in `%LOCALAPPDATA%\Meterist\logs` and exits `0` only if
+every pull worked (`-DryRun` reads and stores nothing). Nothing schedules it yet; to schedule it, register it the way `Register-DailyExtractionTask.ps1` registers the
+extraction run (pointing the action at this script), and remember that a pull stores prompt text for any tenant with `PromptCapture` on, so schedule it for
+test tenants only. The turn clients (issues #123 and #124) will refuse a project, location or app id with anything but letters, digits and
 `_ . : -` before building a request, as the licence roster already does for its ids.
 
 **Two records of the model (read this before drawing conclusions).** Meterist keeps two separate records of which model a turn used. The
@@ -279,6 +285,9 @@ characters (a bullet `- like this`) shows with a leading `'`, so strip it when m
 ```powershell
 dotnet run --project src/Meterist.Cli -- turns report --tenant <your-tenant-id> --run-label "benchmark-session-1" --out artifacts/evaluation/benchmark-session-1.html
 ```
+
+`./scripts/Generate-ClientReports.ps1 -EvaluatorReports` writes one for each tenant for the month so far, beside the client reports
+([how](client-report-generation.md#generating-the-whole-set-with-one-command)); add `-PullTurns` to refresh the stored turns first.
 
 The report opens with a **dashboard** that covers every turn in the file (the filters below do not change it): tiles for the turn count, how many
 were Auto, how many Auto turns had recorded calls on a different model than the audit log named, how many had model-call data, the median share of a turn's time that lies inside its recorded model calls, the median and slowest 5% turn time and the
@@ -1245,6 +1254,9 @@ into a log file. Run `audit seats` by hand when you change seats and now and the
   If the machine was off at the scheduled time, it runs at the next
   opportunity.
 - It runs through *yesterday*, because today's data isn't complete yet.
+- **It does not pull assistant turns** (`turns pull`, the Gemini model-selection evaluation). Google keeps only 30 days of the logs and traces that
+  hold them, so a turn nobody pulled within 30 days is gone. Pull by hand at least monthly with `./scripts/RunScheduledTurnPull.ps1` (both tenants; the
+  [turn section](#gemini-enterprise) describes it), or with `./scripts/Generate-ClientReports.ps1 -PullTurns`, which pulls the month so far before it writes the reports.
 - **To catch up after a gap, or the first time, run it by hand:** `& .\scripts\RunScheduledExtraction.ps1`. It re-pulls the whole window from
   `2026-07-01` and fills any missing days, and extraction is an upsert, so repeating it is safe. [`audit coverage`](#checking-for-missing-days) shows what
   is missing before you do, and the run's own coverage check shows that nothing still is.
