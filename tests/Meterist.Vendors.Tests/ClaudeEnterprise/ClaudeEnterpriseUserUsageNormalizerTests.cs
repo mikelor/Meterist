@@ -38,6 +38,33 @@ public class ClaudeEnterpriseUserUsageNormalizerTests
     }
 
     [Fact]
+    public void Normalize_WritesNothingForADayWithACostRowThatCouldNotBeRead_AndSaysSoWithoutNamingAnyone()
+    {
+        var normalizer = Create(out var logger);
+        var held = Day.AddDays(1);
+        var data = new RawVendorSpendData
+        {
+            VendorId = Vendor,
+            TenantId = "t1",
+            Period = new DateRange(Day, held),
+            RecordsByDate = new Dictionary<DateOnly, IReadOnlyList<IReadOnlyDictionary<string, object?>>>
+            {
+                [Day] = [Row("u1", "chat", 1m)],
+                // The unreadable row came back as zero dollars, so this day's per-person sum would be short.
+                [held] = [Row("secret-user", "chat", 0m), Row("secret-user", "claude_code", 2m)],
+            },
+            UnreliableDays = [held],
+        };
+
+        var records = normalizer.Normalize(data, []);
+
+        var only = Assert.Single(records);
+        Assert.Equal(Day, only.Date);
+        var warning = Assert.Single(logger.Warnings, w => w.Contains("could not be read"));
+        Assert.DoesNotContain("secret-user", warning);
+    }
+
+    [Fact]
     public void Normalize_KeepsAZeroCostActorWhoMadeRequests_AsAnActiveUser()
     {
         // A seat-based plan: cost is usage credits only, so a busy user can cost nothing.

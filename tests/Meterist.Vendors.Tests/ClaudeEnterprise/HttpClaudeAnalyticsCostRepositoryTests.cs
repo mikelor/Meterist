@@ -241,7 +241,7 @@ public class HttpClaudeAnalyticsCostRepositoryTests
     }
 
     [Fact]
-    public async Task Pull_ARowWithAnUnreadableDay_IsStillSkipped_ButNothingInTheWindowIsCovered()
+    public async Task Pull_ARowWithAnUnreadableDay_IsStillSkipped_ButNothingInTheWindowIsCoveredOrTrusted()
     {
         using var server = WireMockServer.Start();
         Respond(server, Body(
@@ -254,10 +254,13 @@ public class HttpClaudeAnalyticsCostRepositoryTests
 
         Assert.Equal(1m, Assert.Single(pull.Rows)[ClaudeAnalyticsCostRowFields.AmountUsd]);
         Assert.Empty(pull.CoveredDays!);
+        // Its day is unknown, so any day in the window may be short of it: no per-person rows for any of them.
+        Assert.Equal(ThreeDays.EnumerateDays(), pull.UnreliableDays!.Order());
+        Assert.Contains("3 day(s) held back", Assert.Single(pull.Notes));
     }
 
     [Fact]
-    public async Task Pull_ARowWithNoAmount_IsStoredAsZeroAsBefore_ButItsDayIsNotCovered()
+    public async Task Pull_ARowWithNoAmount_IsStillAZeroDollarRowForTheDailyTotal_ButItsDayIsNeitherCoveredNorTrusted()
     {
         using var server = WireMockServer.Start();
         Respond(server, Body(
@@ -271,6 +274,34 @@ public class HttpClaudeAnalyticsCostRepositoryTests
         Assert.Equal(0m, pull.Rows.Single(r => (DateOnly)r[ClaudeAnalyticsCostRowFields.RecordDate]! == new DateOnly(2026, 7, 21))
             [ClaudeAnalyticsCostRowFields.AmountUsd]);
         Assert.Equal([new DateOnly(2026, 7, 20), new DateOnly(2026, 7, 22)], pull.CoveredDays!.Order());
+        // Only that day is held back from per-person rows, so a $0 row cannot be written over a real stored figure.
+        Assert.Equal([new DateOnly(2026, 7, 21)], pull.UnreliableDays);
+        Assert.Contains("1 day(s) held back", Assert.Single(pull.Notes));
+    }
+
+    [Fact]
+    public async Task Pull_ADamagedWindowHoldsBackOnlyItsOwnDays()
+    {
+        using var server = WireMockServer.Start();
+        // Two windows (2026-06-01 to 2026-07-05). The first has a row whose day cannot be read; the second is clean and fresh.
+        server
+            .Given(Request.Create().WithPath(CostPath).UsingGet().WithParam("starting_at", "2026-06-01T00:00:00Z"))
+            .RespondWith(Json(Body(
+                "2026-08-01T00:00:00Z", Row("2026-06-02", "100"), """{ "starting_at": "garbage", "group": {}, "cost": { "amount": "5" } }""")));
+        server
+            .Given(Request.Create().WithPath(CostPath).UsingGet().WithParam("starting_at", "2026-07-02T00:00:00Z"))
+            .RespondWith(Json(Body("2026-08-01T00:00:00Z", Row("2026-07-03", "100"))));
+
+        var pull = await CreateRepository(server).QueryUserCostPullAsync(
+            Key, new DateRange(new DateOnly(2026, 6, 1), new DateOnly(2026, 7, 5)), TestContext.Current.CancellationToken);
+
+        var unreliable = pull.UnreliableDays!.Order().ToList();
+        Assert.Equal(31, unreliable.Count);
+        Assert.Equal(new DateOnly(2026, 6, 1), unreliable.First());
+        Assert.Equal(new DateOnly(2026, 7, 1), unreliable.Last());
+        // The clean window is still covered in full.
+        Assert.Equal(4, pull.CoveredDays!.Count);
+        Assert.Equal(new DateOnly(2026, 7, 2), pull.CoveredDays.Min());
     }
 
     [Theory]
@@ -287,6 +318,8 @@ public class HttpClaudeAnalyticsCostRepositoryTests
 
         Assert.Single(pull.Rows);
         Assert.Empty(pull.CoveredDays!);
+        // The rows themselves are fine; only freshness is unknown, so per-person rows still go in as before (no days held back).
+        Assert.Empty(pull.UnreliableDays!);
     }
 
     [Fact]

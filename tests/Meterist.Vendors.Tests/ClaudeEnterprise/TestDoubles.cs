@@ -19,6 +19,8 @@ internal sealed class FakeClaudeAnalyticsCostReportRepository(
 
     public IReadOnlyList<string> Notes { get; init; } = [];
 
+    public IReadOnlyCollection<DateOnly>? UnreliableDays { get; init; }
+
     public Task<IReadOnlyList<IReadOnlyDictionary<string, object?>>> QueryUserCostRowsAsync(
         string analyticsApiKey, DateRange period, CancellationToken cancellationToken = default)
     {
@@ -29,7 +31,7 @@ internal sealed class FakeClaudeAnalyticsCostReportRepository(
 
     public async Task<ClaudeCostPull> QueryUserCostPullAsync(
         string analyticsApiKey, DateRange period, CancellationToken cancellationToken = default) =>
-        new(await QueryUserCostRowsAsync(analyticsApiKey, period, cancellationToken), CoveredDays, Notes);
+        new(await QueryUserCostRowsAsync(analyticsApiKey, period, cancellationToken), CoveredDays, Notes, UnreliableDays);
 }
 
 /// <summary>A source with only the rows method, as the legacy report is: it relies on the interface's default pull.</summary>

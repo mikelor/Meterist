@@ -68,13 +68,18 @@ public class ClaudeEnterpriseSpendExtractorTests
         await secretStore.SetCredentialAsync(
             "ecosync", VendorCatalog.ClaudeEnterprise.Id, "sk-ant-fake-analytics-key", TestContext.Current.CancellationToken);
         var covered = new[] { new DateOnly(2026, 7, 19), new DateOnly(2026, 7, 20) };
-        var repository = new FakeClaudeAnalyticsCostReportRepository { CoveredDays = covered, Notes = ["refreshed note"] };
+        var held = new[] { new DateOnly(2026, 7, 21) };
+        var repository = new FakeClaudeAnalyticsCostReportRepository
+        {
+            CoveredDays = covered, Notes = ["refreshed note"], UnreliableDays = held,
+        };
 
         var extractor = new ClaudeEnterpriseSpendExtractor(
             secretStore, repository, NullLogger<ClaudeEnterpriseSpendExtractor>.Instance);
         var result = await extractor.ExtractAsync("ecosync", Period, TestContext.Current.CancellationToken);
 
         Assert.Equal(covered, result.CoveredDays);
+        Assert.Equal(held, result.UnreliableDays);
         Assert.Equal(["refreshed note"], result.Notes);
         // The daily zero-fill is unchanged by coverage: every day of the period still has a key.
         Assert.Equal(7, result.RecordsByDate.Count);
@@ -93,6 +98,7 @@ public class ClaudeEnterpriseSpendExtractorTests
 
         // Null selects the plain upsert path in the extraction service, so nothing stored is ever removed.
         Assert.Null(result.CoveredDays);
+        Assert.Empty(result.UnreliableDays);
         Assert.Empty(result.Notes);
     }
 

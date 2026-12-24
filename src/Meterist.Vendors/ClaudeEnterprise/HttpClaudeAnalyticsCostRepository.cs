@@ -92,6 +92,7 @@ public sealed class HttpClaudeAnalyticsCostRepository : IClaudeAnalyticsCostRepo
 
         var rows = new List<IReadOnlyDictionary<string, object?>>();
         var covered = new HashSet<DateOnly>();
+        var unreliable = new HashSet<DateOnly>();
         var windowStart = effectiveStart;
         var periodEndExclusive = period.End.AddDays(1);
         DateTimeOffset? oldestRefresh = null;
@@ -123,16 +124,36 @@ public sealed class HttpClaudeAnalyticsCostRepository : IClaudeAnalyticsCostRepo
             }
 
             AddCoveredDays(covered, windowStart, actualEndingAt, window);
+            AddUnreliableDays(unreliable, windowStart, actualEndingAt, window);
 
             windowStart = windowStart.AddDays(MaxWindowSpanDays);
         }
 
         _logger.LogDebug(
             "Claude Enterprise analytics cost returned {RowCount} (actor, product, day) row(s) for {PeriodStart} to {PeriodEnd}, "
-            + "complete and fresh for {CoveredDays} day(s).",
-            rows.Count, period.Start, period.End, covered.Count);
+            + "complete and fresh for {CoveredDays} day(s), {UnreliableDays} day(s) held back.",
+            rows.Count, period.Start, period.End, covered.Count, unreliable.Count);
 
-        return new ClaudeCostPull(rows, covered, DescribeCoverage(period, effectiveStart, covered.Count, oldestRefresh, incompleteWindows));
+        return new ClaudeCostPull(
+            rows, covered, DescribeCoverage(period, effectiveStart, covered.Count, oldestRefresh, incompleteWindows, unreliable.Count),
+            unreliable);
+    }
+
+    // Days whose rows may be partial because a row in them could not be read: a row with no cost amount (its day is known) or
+    // one whose day could not be read at all (any day in the window might be the one). Per-person rows are not written for
+    // them, neither replaced nor updated, since a partial day would overwrite a good stored one with less.
+    private static void AddUnreliableDays(
+        HashSet<DateOnly> unreliable, DateOnly windowStart, DateOnly windowEndExclusive, WindowOutcome window)
+    {
+        unreliable.UnionWith(window.UnreadableDays);
+
+        if (window.Damaged)
+        {
+            for (var day = windowStart; day < windowEndExclusive; day = day.AddDays(1))
+            {
+                unreliable.Add(day);
+            }
+        }
     }
 
     // Days in the window whose whole UTC day ended before the data was last refreshed, in a window that came back whole.
@@ -155,7 +176,8 @@ public sealed class HttpClaudeAnalyticsCostRepository : IClaudeAnalyticsCostRepo
 
     // A note for the run output: how far the replace went, and why anything was left as stored. It names no person.
     private static IReadOnlyList<string> DescribeCoverage(
-        DateRange period, DateOnly effectiveStart, int coveredCount, DateTimeOffset? oldestRefresh, int incompleteWindows)
+        DateRange period, DateOnly effectiveStart, int coveredCount, DateTimeOffset? oldestRefresh, int incompleteWindows,
+        int unreliableCount)
     {
         var requested = effectiveStart > period.End ? 0 : period.End.DayNumber - effectiveStart.DayNumber + 1;
         var leftAsStored = requested - coveredCount;
@@ -170,6 +192,11 @@ public sealed class HttpClaudeAnalyticsCostRepository : IClaudeAnalyticsCostRepo
             note += incompleteWindows > 0
                 ? $", or in {incompleteWindows} window(s) that did not come back whole)"
                 : ")";
+        }
+
+        if (unreliableCount > 0)
+        {
+            note += $"; {unreliableCount} day(s) held back from per-person rows because a cost row could not be read";
         }
 
         return [note];
@@ -230,12 +257,13 @@ public sealed class HttpClaudeAnalyticsCostRepository : IClaudeAnalyticsCostRepo
                         row.StartingAt, CultureInfo.InvariantCulture,
                         DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var startingAtUtc))
                 {
-                    // Left out of the rows as before, but no longer silently: a row whose day cannot be read means the
-                    // window cannot be called complete, so nothing in it is replaced.
+                    // Left out of the rows as before, but no longer silently. Its day is unknown, so any day in the window may
+                    // be short of this row's cost: the window replaces nothing and writes no per-person rows.
                     outcome.Incomplete = true;
+                    outcome.Damaged = true;
                     _logger.LogWarning(
                         "Claude Enterprise analytics cost returned a row with a missing or unreadable starting_at; "
-                        + "the window starting {WindowStart} will not replace stored per-person rows.",
+                        + "no per-person rows will be written for the window starting {WindowStart}.",
                         windowStart);
                     continue;
                 }
@@ -243,7 +271,8 @@ public sealed class HttpClaudeAnalyticsCostRepository : IClaudeAnalyticsCostRepo
                 var rowDate = DateOnly.FromDateTime(startingAtUtc);
                 if (row.Cost?.Amount is null)
                 {
-                    // Stored as zero as before, but that day is not one to replace other rows on.
+                    // Still returned as a zero-dollar row, as before, so the daily total is unchanged. But the cost is unknown,
+                    // so per-person rows for that day would come out short: none are written for it, replaced or updated.
                     outcome.UnreadableDays.Add(rowDate);
                 }
 
@@ -362,7 +391,10 @@ public sealed class HttpClaudeAnalyticsCostRepository : IClaudeAnalyticsCostRepo
         /// <summary>True when a page had no data list, a row could not be read, or a page with rows had no usable refresh time.</summary>
         public bool Incomplete { get; set; }
 
-        /// <summary>Days with a row whose cost amount was missing, which are stored as zero but not replaced on.</summary>
+        /// <summary>True when a row's day could not be read, so any day in the window might be missing that row's cost.</summary>
+        public bool Damaged { get; set; }
+
+        /// <summary>Days with a row whose cost amount was missing: still returned as zero, but not trusted for per-person rows.</summary>
         public HashSet<DateOnly> UnreadableDays { get; } = [];
     }
 

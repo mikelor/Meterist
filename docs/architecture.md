@@ -249,8 +249,10 @@ removes the rest, in one save; rows on any other day are only inserted or update
 `CoveredDays` null (the default, and every other vendor) keeps the plain upsert, so
 **nothing is ever removed unless the vendor said the day was complete**. The Claude
 Enterprise client decides that per 31-day window from `data_refreshed_at`; see
-`docs/vendor-integration-reference.md`. The seat fee lives in `DailySpendRecords`,
-so replacing per-person rows never touches it.
+`docs/vendor-integration-reference.md`. `RawVendorSpendData.UnreliableDays` is the
+opposite signal: days with a row that could not be read, which would come out short,
+so the vendor's per-user normalizer writes nothing for them. The seat fee lives in
+`DailySpendRecords`, so replacing per-person rows never touches it.
 
 Flagging `IsEstimated` at the schema level (rather than a documentation
 footnote) matters — any report/UI built on this later must not present an

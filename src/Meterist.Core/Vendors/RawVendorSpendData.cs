@@ -41,4 +41,11 @@ public sealed class RawVendorSpendData
     /// ever removed and rows are only inserted or updated. A day with no rows can be in the set; that says it was empty.
     /// </summary>
     public IReadOnlyCollection<DateOnly>? CoveredDays { get; init; }
+
+    /// <summary>
+    /// Days whose rows may be short because a row in them could not be read. Per-person rows are not written for these days at
+    /// all, neither replaced nor updated, since a partial day would overwrite a good stored one with less. The daily total is
+    /// unaffected by this. Empty for most pulls.
+    /// </summary>
+    public IReadOnlyCollection<DateOnly> UnreliableDays { get; init; } = [];
 }

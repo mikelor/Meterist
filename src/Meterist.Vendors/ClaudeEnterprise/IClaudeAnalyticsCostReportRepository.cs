@@ -12,10 +12,15 @@ namespace Meterist.Vendors.ClaudeEnterprise;
 /// no day qualified.
 /// </param>
 /// <param name="Notes">Plain-language notes for the run output. They name no person.</param>
+/// <param name="UnreliableDays">
+/// Days whose rows may be short because a row in them could not be read (a missing cost amount, or a row whose day could not be
+/// read, which taints its whole window). Per-person rows are not written for them at all. Null or empty for most pulls.
+/// </param>
 public sealed record ClaudeCostPull(
     IReadOnlyList<IReadOnlyDictionary<string, object?>> Rows,
     IReadOnlyCollection<DateOnly>? CoveredDays,
-    IReadOnlyList<string> Notes);
+    IReadOnlyList<string> Notes,
+    IReadOnlyCollection<DateOnly>? UnreliableDays = null);
 
 /// <summary>
 /// Seam between ClaudeEnterpriseSpendExtractor and the Claude Enterprise
