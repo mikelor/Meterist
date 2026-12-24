@@ -117,15 +117,21 @@ not adopted.
       `data_refreshed_at` is null, so freshness cannot be shown), a window where a
       page had no `data` list or rows but no usable refresh time, and any day before
       the earliest the API accepts.
-    - **Held back entirely (`RawVendorSpendData.UnreliableDays`).** A row that cannot
-      be read would leave its day's per-person sum short, and writing that would
-      overwrite a good stored figure with less, so **no per-person row is written
-      for the day, replaced or updated**, and what is stored stays as it was. This is
-      a day with a row whose cost amount is missing (the client still returns it as a
-      zero-dollar row, so the daily total behaves exactly as before), or, for a row
-      whose `starting_at` cannot be read (so its day is unknown, and which is still
-      left out as before), every day in that 31-day window. The normalizer warns with
-      a count, never a person, and the run note says how many days were held back.
+    - **Unknown days are left out entirely (`ClaudeCostPull.UnreliableDays`).** A row
+      that cannot be read would leave its day short, and Claude's daily records are
+      overwritten on every pull (`RequiresMonotonicUsage` is false), so storing the
+      day would replace a real figure with less. The extractor therefore drops these
+      days from the pull altogether, rows and the empty-day gap-fill alike: **nothing
+      is written for them** (no raw rows, daily total, seat fee or per-person rows)
+      and what is stored stays as it was until a clean pull reads them. They are a
+      day with a row whose cost amount is missing (the client returns it as a
+      zero-dollar row, which the extractor then discards), or, for a row whose
+      `starting_at` cannot be read (so its day is unknown, and which is still left out
+      of the rows as before), every day in that 31-day window. A day that was never
+      stored stays absent, so `audit coverage` flags a missing seat day until a clean
+      pull. The run logs a warning with a count, never a person, and the run note says
+      how many days were held back. (Both real tenants' 175-day dry runs on 2026-12-23
+      held back none: no returned row was missing its amount.)
     - The run output carries one note, for example `Claude Enterprise report: oldest
       window last refreshed 2026-12-23 04:10Z; per-person rows replaced for 175
       day(s), 1 day(s) left as stored`, and the per-user count gains `removed`. The

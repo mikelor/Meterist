@@ -136,8 +136,8 @@ public sealed class HttpClaudeAnalyticsCostRepository : IClaudeAnalyticsCostRepo
     }
 
     // Days whose rows may be partial because a row in them could not be read: a row with no cost amount (its day is known) or
-    // one whose day could not be read at all (any day in the window might be the one). Per-person rows are not written for
-    // them, neither replaced nor updated, since a partial day would overwrite a good stored one with less.
+    // one whose day could not be read at all (any day in the window might be the one). Unknown, not empty: the extractor leaves
+    // them out entirely, since a partial or zero day would overwrite a good stored one with less.
     private static void AddUnreliableDays(
         HashSet<DateOnly> unreliable, DateOnly windowStart, DateOnly windowEndExclusive, WindowOutcome window)
     {
@@ -194,7 +194,8 @@ public sealed class HttpClaudeAnalyticsCostRepository : IClaudeAnalyticsCostRepo
 
         if (unreliableCount > 0)
         {
-            note += $"; {unreliableCount} day(s) held back from per-person rows because a cost row could not be read";
+            note += $"; {unreliableCount} day(s) held back because a cost row could not be read: nothing was written for them "
+                + "(no daily total, seat fee or per-person rows) and what is stored was left as it was";
         }
 
         return ClaudeAnalyticsLookback.DescribeSkippedDays(period, effectiveStart) is { } skipped ? [note, skipped] : [note];
@@ -256,12 +257,12 @@ public sealed class HttpClaudeAnalyticsCostRepository : IClaudeAnalyticsCostRepo
                         DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var startingAtUtc))
                 {
                     // Left out of the rows as before, but no longer silently. Its day is unknown, so any day in the window may
-                    // be short of this row's cost: the window replaces nothing and writes no per-person rows.
+                    // be short of this row's cost: the window replaces nothing, and every day in it is reported as unreliable.
                     outcome.Incomplete = true;
                     outcome.Damaged = true;
                     _logger.LogWarning(
                         "Claude Enterprise analytics cost returned a row with a missing or unreadable starting_at; "
-                        + "no per-person rows will be written for the window starting {WindowStart}.",
+                        + "nothing will be written for the days of the window starting {WindowStart}.",
                         windowStart);
                     continue;
                 }
@@ -269,8 +270,8 @@ public sealed class HttpClaudeAnalyticsCostRepository : IClaudeAnalyticsCostRepo
                 var rowDate = DateOnly.FromDateTime(startingAtUtc);
                 if (row.Cost?.Amount is null)
                 {
-                    // Still returned as a zero-dollar row, as before, so the daily total is unchanged. But the cost is unknown,
-                    // so per-person rows for that day would come out short: none are written for it, replaced or updated.
+                    // Still returned as a zero-dollar row, but the cost is unknown, so that day is reported as unreliable and the
+                    // extractor leaves it out entirely rather than storing the zero over a real figure.
                     outcome.UnreadableDays.Add(rowDate);
                 }
 
@@ -392,7 +393,7 @@ public sealed class HttpClaudeAnalyticsCostRepository : IClaudeAnalyticsCostRepo
         /// <summary>True when a row's day could not be read, so any day in the window might be missing that row's cost.</summary>
         public bool Damaged { get; set; }
 
-        /// <summary>Days with a row whose cost amount was missing: still returned as zero, but not trusted for per-person rows.</summary>
+        /// <summary>Days with a row whose cost amount was missing: still returned as zero, but the day is unknown, not trusted.</summary>
         public HashSet<DateOnly> UnreadableDays { get; } = [];
     }
 
