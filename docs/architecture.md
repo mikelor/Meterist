@@ -441,7 +441,8 @@ and its one weakness, being quiet, can be fixed by reporting it.
 - the `extract` output prints a yellow `HELD BACK` line per vendor with a count and the dates (also in `--dry-run`), and the
   vendor's Detail note says what was left unchanged;
 - `extract` exits `2` when nothing failed but days were held back (`3` with a failure), so it is not mistaken for a failure and
-  not for success;
+  not for success. A vendor that fails after its data was read (a later write or the read-back) keeps its held-back days on the
+  failed result, so the `HELD BACK` line and the `3` survive the failure; one that fails before that has none;
 - the scheduled run folds that into its own code, `16`, with a `WARNING` summary line when it is the only thing wrong (see the
   user guide's table), so Task Scheduler's "Last Run Result" is not `0`;
 - `audit coverage` still flags a seat-priced day that was never stored, which is what a held-back first-time day is.

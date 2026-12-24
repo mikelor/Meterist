@@ -1310,7 +1310,9 @@ Without the flag, a vendor with no credential is a failure.
 **Exit code of `extract`.** It is a sum: `1` when any vendor extraction failed (it used to exit
 `0` regardless), `2` when nothing failed but a vendor held days back (see
 [a day is held back](#a-day-is-held-back)), and `3` for both, so scripts and schedulers can
-detect each. Skipped and not-implemented vendors count as neither. `ExtractAllThroughToday.ps1`
+detect each. A vendor that fails after its data was read (while saving, say) still reports the
+days it held back, so that run exits `3`, not `1`; one that fails before anything was read has none.
+Skipped and not-implemented vendors count as neither. `ExtractAllThroughToday.ps1`
 combines its tenants the same way (and treats any other non-zero code as a failure), and the
 scheduled wrapper maps the `2` to its own `16`.
 
