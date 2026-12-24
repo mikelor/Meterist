@@ -50,7 +50,7 @@ public static class DailySpendChangeExtensions
     /// change" over a Detail line reporting thousands of new rows.
     /// </summary>
     public static bool WouldChangeOtherStoredData(this VendorExtractionResult result) =>
-        result.UserUsage is { } usage && usage.Inserted + usage.Updated > 0
+        result.UserUsage is { } usage && usage.Inserted + usage.Updated + usage.Removed > 0
         || result.Breakdown is { } breakdown && breakdown.Inserted + breakdown.Updated + breakdown.Removed > 0
         || result.ActivitySummaries is { } summaries && summaries.Inserted + summaries.Updated > 0
         || result.UserActivity is { } activity && activity.Inserted + activity.Updated + activity.Removed > 0;
@@ -76,12 +76,13 @@ public static class DailySpendChangeExtensions
         return parts.Count == 0 ? "none" : string.Join(", ", parts);
     }
 
-    /// <summary>One-line account of a per-user upsert, e.g. "2 inserted, 40 unchanged". Zero counts are left out.</summary>
+    /// <summary>One-line account of a per-user write, e.g. "2 inserted, 1 removed, 40 unchanged". Zero counts are left out.</summary>
     public static string Summarize(this UserUsageUpsertResult result)
     {
         var parts = new List<string>();
         if (result.Inserted > 0) parts.Add($"{result.Inserted} inserted");
         if (result.Updated > 0) parts.Add($"{result.Updated} updated");
+        if (result.Removed > 0) parts.Add($"{result.Removed} removed");
         if (result.Unchanged > 0) parts.Add($"{result.Unchanged} unchanged");
         return parts.Count == 0 ? "none" : string.Join(", ", parts);
     }

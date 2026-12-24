@@ -808,6 +808,19 @@ as not people. Cost the API cannot attribute to anyone is kept under the user id
 ChatGPT, these rows hold email addresses, so they stay in the database and in
 reports under `artifacts/`, and are not logged.
 
+**Restated cost.** Anthropic revises recent cost after the fact: usage first reported
+with no person is later given one, and November and December 2026 were restated. So
+for each day the report is known to be complete and fresh for, `extract` makes the
+stored per-user rows match the report, and the result line says what it removed, for
+example `per-user rows: 3 inserted, 2 removed, 340 unchanged`, followed by a note such
+as `report refreshed through 2026-12-23 04:10Z; per-user rows replaced for 175 day(s), 1
+day(s) left as stored`. The newest day or two are left as stored until the report has
+been refreshed past them, and are settled by the next daily run. Run `extract --dry-run`
+first to see what would be removed. The daily totals needed no change: the scheduled run
+already pulls everything from the start date again. An earlier client report for those
+months may show less than a new one; generating the new report with `--compare-to`
+(see the client report section) lists the increase.
+
 **Filling in history without calling the API.** To build per-user rows for days you
 already extracted, run:
 

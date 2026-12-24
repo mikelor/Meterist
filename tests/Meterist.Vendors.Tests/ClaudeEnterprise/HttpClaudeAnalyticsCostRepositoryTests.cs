@@ -181,6 +181,212 @@ public class HttpClaudeAnalyticsCostRepositoryTests
         Assert.Equal(2, server.LogEntries.Count());
     }
 
+    // ---- Coverage: which days a response is complete and fresh enough to replace stored per-person rows for ----
+
+    private static readonly DateRange ThreeDays = new(new DateOnly(2026, 7, 20), new DateOnly(2026, 7, 22));
+
+    [Fact]
+    public async Task Pull_ADayThatEndedBeforeTheRefreshIsCovered_AndADayStillInProgressIsNot()
+    {
+        using var server = WireMockServer.Start();
+        Respond(server, Body("2026-07-21T10:00:00Z", Row("2026-07-20", "100")));
+
+        var pull = await CreateRepository(server).QueryUserCostPullAsync(Key, ThreeDays, TestContext.Current.CancellationToken);
+
+        // 07-20 ended at 07-21T00:00Z, before the refresh; 07-21 ends at 07-22T00:00Z, after it.
+        Assert.Equal([new DateOnly(2026, 7, 20)], pull.CoveredDays);
+        Assert.Single(pull.Rows);
+        var note = Assert.Single(pull.Notes);
+        Assert.Contains("2026-07-21 10:00Z", note);
+        Assert.Contains("replaced for 1 day(s)", note);
+        Assert.Contains("2 day(s) left as stored", note);
+    }
+
+    [Fact]
+    public async Task Pull_ADayWithNoRows_InsideAFreshWindow_IsCovered_BecauseItWasEmpty()
+    {
+        using var server = WireMockServer.Start();
+        Respond(server, Body("2026-07-23T00:00:00Z", Row("2026-07-20", "100")));
+
+        var pull = await CreateRepository(server).QueryUserCostPullAsync(Key, ThreeDays, TestContext.Current.CancellationToken);
+
+        Assert.Equal(ThreeDays.EnumerateDays(), pull.CoveredDays!.Order());
+        Assert.DoesNotContain("left as stored", Assert.Single(pull.Notes));
+    }
+
+    [Fact]
+    public async Task Pull_AWindowWithNoDataAndNoRefreshTime_CoversNothing()
+    {
+        using var server = WireMockServer.Start();
+        Respond(server, """{ "data": [], "has_more": false, "next_page": null, "data_refreshed_at": null }""");
+
+        var pull = await CreateRepository(server).QueryUserCostPullAsync(Key, ThreeDays, TestContext.Current.CancellationToken);
+
+        Assert.Empty(pull.Rows);
+        Assert.Empty(pull.CoveredDays!);
+        Assert.Contains("gave no refresh time", Assert.Single(pull.Notes));
+    }
+
+    [Fact]
+    public async Task Pull_AResponseWithNoDataList_CoversNothing_EvenWithARefreshTime()
+    {
+        using var server = WireMockServer.Start();
+        Respond(server, """{ "has_more": false, "next_page": null, "data_refreshed_at": "2026-12-01T00:00:00Z" }""");
+
+        var pull = await CreateRepository(server).QueryUserCostPullAsync(Key, ThreeDays, TestContext.Current.CancellationToken);
+
+        Assert.Empty(pull.Rows);
+        Assert.Empty(pull.CoveredDays!);
+        Assert.Contains("did not come back whole", Assert.Single(pull.Notes));
+    }
+
+    [Fact]
+    public async Task Pull_ARowWithAnUnreadableDay_IsStillSkipped_ButNothingInTheWindowIsCoveredOrTrusted()
+    {
+        using var server = WireMockServer.Start();
+        Respond(server, Body(
+            "2026-12-01T00:00:00Z",
+            Row("2026-07-20", "100"),
+            """{ "starting_at": "not a date", "group": {}, "cost": { "amount": "999" } }""",
+            """{ "group": {}, "cost": { "amount": "999" } }"""));
+
+        var pull = await CreateRepository(server).QueryUserCostPullAsync(Key, ThreeDays, TestContext.Current.CancellationToken);
+
+        Assert.Equal(1m, Assert.Single(pull.Rows)[ClaudeAnalyticsCostRowFields.AmountUsd]);
+        Assert.Empty(pull.CoveredDays!);
+        // Its day is unknown, so any day in the window may be short of it: no per-person rows for any of them.
+        Assert.Equal(ThreeDays.EnumerateDays(), pull.UnreliableDays!.Order());
+        Assert.Contains("3 day(s) held back", Assert.Single(pull.Notes));
+    }
+
+    [Fact]
+    public async Task Pull_ARowWithNoAmount_IsStillAZeroDollarRowForTheDailyTotal_ButItsDayIsNeitherCoveredNorTrusted()
+    {
+        using var server = WireMockServer.Start();
+        Respond(server, Body(
+            "2026-12-01T00:00:00Z",
+            Row("2026-07-20", "100"),
+            """{ "starting_at": "2026-07-21T00:00:00Z", "group": { "product": "chat" }, "cost": { "requests": 3 } }"""));
+
+        var pull = await CreateRepository(server).QueryUserCostPullAsync(Key, ThreeDays, TestContext.Current.CancellationToken);
+
+        Assert.Equal(2, pull.Rows.Count);
+        Assert.Equal(0m, pull.Rows.Single(r => (DateOnly)r[ClaudeAnalyticsCostRowFields.RecordDate]! == new DateOnly(2026, 7, 21))
+            [ClaudeAnalyticsCostRowFields.AmountUsd]);
+        Assert.Equal([new DateOnly(2026, 7, 20), new DateOnly(2026, 7, 22)], pull.CoveredDays!.Order());
+        // Only that day is held back from per-person rows, so a $0 row cannot be written over a real stored figure.
+        Assert.Equal([new DateOnly(2026, 7, 21)], pull.UnreliableDays);
+        Assert.Contains("1 day(s) held back", Assert.Single(pull.Notes));
+    }
+
+    [Fact]
+    public async Task Pull_ADamagedWindowHoldsBackOnlyItsOwnDays()
+    {
+        using var server = WireMockServer.Start();
+        // Two windows (2026-06-01 to 2026-07-05). The first has a row whose day cannot be read; the second is clean and fresh.
+        server
+            .Given(Request.Create().WithPath(CostPath).UsingGet().WithParam("starting_at", "2026-06-01T00:00:00Z"))
+            .RespondWith(Json(Body(
+                "2026-08-01T00:00:00Z", Row("2026-06-02", "100"), """{ "starting_at": "garbage", "group": {}, "cost": { "amount": "5" } }""")));
+        server
+            .Given(Request.Create().WithPath(CostPath).UsingGet().WithParam("starting_at", "2026-07-02T00:00:00Z"))
+            .RespondWith(Json(Body("2026-08-01T00:00:00Z", Row("2026-07-03", "100"))));
+
+        var pull = await CreateRepository(server).QueryUserCostPullAsync(
+            Key, new DateRange(new DateOnly(2026, 6, 1), new DateOnly(2026, 7, 5)), TestContext.Current.CancellationToken);
+
+        var unreliable = pull.UnreliableDays!.Order().ToList();
+        Assert.Equal(31, unreliable.Count);
+        Assert.Equal(new DateOnly(2026, 6, 1), unreliable.First());
+        Assert.Equal(new DateOnly(2026, 7, 1), unreliable.Last());
+        // The clean window is still covered in full.
+        Assert.Equal(4, pull.CoveredDays!.Count);
+        Assert.Equal(new DateOnly(2026, 7, 2), pull.CoveredDays.Min());
+    }
+
+    [Theory]
+    [InlineData("\"yesterday\"")]
+    [InlineData("null")]
+    public async Task Pull_APageWithRowsButNoUsableRefreshTime_CoversNothing(string refreshedAt)
+    {
+        using var server = WireMockServer.Start();
+        Respond(server, $$"""
+            { "data": [ {{Row("2026-07-20", "100")}} ], "has_more": false, "next_page": null, "data_refreshed_at": {{refreshedAt}} }
+            """);
+
+        var pull = await CreateRepository(server).QueryUserCostPullAsync(Key, ThreeDays, TestContext.Current.CancellationToken);
+
+        Assert.Single(pull.Rows);
+        Assert.Empty(pull.CoveredDays!);
+        // The rows themselves are fine; only freshness is unknown, so per-person rows still go in as before (no days held back).
+        Assert.Empty(pull.UnreliableDays!);
+    }
+
+    [Fact]
+    public async Task Pull_TheOldestRefreshAcrossPagesLimitsTheCoveredDays()
+    {
+        using var server = WireMockServer.Start();
+        server
+            .Given(Request.Create().WithPath(CostPath).UsingGet().WithParam("page", WireMock.Matchers.MatchBehaviour.RejectOnMatch))
+            .RespondWith(Json($$"""
+                { "data": [ {{Row("2026-07-20", "100")}} ], "has_more": true, "next_page": "p2", "data_refreshed_at": "2026-07-23T00:00:00Z" }
+                """));
+        server
+            .Given(Request.Create().WithPath(CostPath).UsingGet().WithParam("page", "p2"))
+            .RespondWith(Json($$"""
+                { "data": [ {{Row("2026-07-21", "200")}} ], "has_more": false, "next_page": null, "data_refreshed_at": "2026-07-21T10:00:00Z" }
+                """));
+
+        var pull = await CreateRepository(server).QueryUserCostPullAsync(Key, ThreeDays, TestContext.Current.CancellationToken);
+
+        Assert.Equal(2, pull.Rows.Count);
+        Assert.Equal([new DateOnly(2026, 7, 20)], pull.CoveredDays);
+    }
+
+    [Fact]
+    public async Task Pull_EachWindowIsJudgedOnItsOwn()
+    {
+        using var server = WireMockServer.Start();
+        // 2026-06-01 to 2026-07-05 is two windows. The first comes back fresh, the second has nothing and no refresh time.
+        server
+            .Given(Request.Create().WithPath(CostPath).UsingGet().WithParam("starting_at", "2026-06-01T00:00:00Z"))
+            .RespondWith(Json(Body("2026-08-01T00:00:00Z", Row("2026-06-02", "100"))));
+        server
+            .Given(Request.Create().WithPath(CostPath).UsingGet().WithParam("starting_at", "2026-07-02T00:00:00Z"))
+            .RespondWith(Json("""{ "data": [], "has_more": false, "next_page": null, "data_refreshed_at": null }"""));
+
+        var pull = await CreateRepository(server).QueryUserCostPullAsync(
+            Key, new DateRange(new DateOnly(2026, 6, 1), new DateOnly(2026, 7, 5)), TestContext.Current.CancellationToken);
+
+        Assert.Equal(31, pull.CoveredDays!.Count);
+        Assert.Equal(new DateOnly(2026, 6, 1), pull.CoveredDays.Min());
+        Assert.Equal(new DateOnly(2026, 7, 1), pull.CoveredDays.Max());
+        Assert.Contains("4 day(s) left as stored", Assert.Single(pull.Notes));
+    }
+
+    [Fact]
+    public async Task Pull_ClampedDaysAreNeverCovered()
+    {
+        // The earliest day the API accepts is the later of 2026-01-01 and 365 days ago, so the period is built from the clock.
+        var earliest = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(-365));
+        if (earliest < new DateOnly(2026, 1, 1))
+        {
+            earliest = new DateOnly(2026, 1, 1);
+        }
+
+        var period = new DateRange(earliest.AddDays(-2), earliest.AddDays(1));
+        using var server = WireMockServer.Start();
+        Respond(server, Body(DateTime.UtcNow.AddDays(1).ToString("yyyy-MM-ddTHH:mm:ssZ"), Row(earliest.AddDays(1).ToString("yyyy-MM-dd"), "100")));
+
+        var pull = await CreateRepository(server).QueryUserCostPullAsync(Key, period, TestContext.Current.CancellationToken);
+
+        // The API cannot be asked about the days before that, so a stored row for them is not something this response can
+        // speak for, however fresh it is.
+        var covered = Assert.IsAssignableFrom<IReadOnlyCollection<DateOnly>>(pull.CoveredDays);
+        Assert.NotEmpty(covered);
+        Assert.DoesNotContain(covered, day => day < earliest);
+    }
+
     [Fact]
     public async Task Query_A404_ExplainsTheBetaAndNamesTheFallbackSetting()
     {
@@ -211,6 +417,13 @@ public class HttpClaudeAnalyticsCostRepositoryTests
         Assert.Contains("read:analytics", ex.Message);
         Assert.DoesNotContain(Key, ex.Message);
     }
+
+    // One (day, product) row with a cents amount, as the endpoint returns them.
+    private static string Row(string day, string cents) =>
+        $$"""{ "starting_at": "{{day}}T00:00:00Z", "group": { "actor": null, "product": "chat" }, "cost": { "amount": "{{cents}}", "requests": 1 } }""";
+
+    private static string Body(string refreshedAt, params string[] rows) =>
+        $$"""{ "data": [ {{string.Join(", ", rows)}} ], "has_more": false, "next_page": null, "data_refreshed_at": "{{refreshedAt}}" }""";
 
     private static void Respond(WireMockServer server, string body) =>
         server.Given(Request.Create().WithPath(CostPath).UsingGet()).RespondWith(Json(body));

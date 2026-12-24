@@ -89,6 +89,51 @@ not adopted.
     figures add up to the daily total. It is never a person; person-level views
     must filter on `Attribution`. One tenant showed a single such actor-day in the
     first 19 days of November.
+  - **Restated cost, and replacing per-person rows (2026-12-23).** Anthropic's
+    2026-12-22 notice (the Usage and Cost Analytics API and the Claude Enterprise
+    Analytics API) says that from 2026-11-01 UTC `model`, `product` and
+    `context_window` can be null, some cost now appears during the month, and
+    November and December totals can be higher than saved earlier; it asks you to
+    request both months again and replace your saved rows. The analytics page adds
+    that data usually arrives within 4 hours and up to 24, that values can change
+    later with no fixed final date, that the most recent usage can have no product
+    and no user until a later refresh assigns them, and that `data_refreshed_at` is
+    on every response (null, with empty `data`, when there is no data).
+    - **Daily totals** needed nothing: the scheduled run asks from `2026-07-01` every
+      day and the daily record is overwritten, not kept at its higher figure
+      (`RequiresMonotonicUsage` is false), so restated cost reaches
+      `DailySpendRecords` on the next run. An earlier report for those months may
+      have shown less; a report diff showing increases is the restatement, not a bug.
+    - **Per-person rows** were upserted, so a cost first stored as `unattributed`
+      and later given to a person left the old row behind and counted twice. They
+      are now **replaced for the days the response is known to be complete**
+      (`RawVendorSpendData.CoveredDays`, see `docs/architecture.md` section 5.1).
+      A day is covered when the 31-day window holding it came back whole (a `data`
+      list on every page, every row's `starting_at` readable) and its
+      `data_refreshed_at` is after the day ended. A day with no rows in such a
+      window is covered: it was empty. Left as stored, never removed (rows for these
+      days are still inserted or updated from the response, as before): a day that
+      had not ended by the refresh time, a window with no data (its
+      `data_refreshed_at` is null, so freshness cannot be shown), a window where a
+      page had no `data` list or rows but no usable refresh time, and any day before
+      the earliest the API accepts.
+    - **Held back entirely (`RawVendorSpendData.UnreliableDays`).** A row that cannot
+      be read would leave its day's per-person sum short, and writing that would
+      overwrite a good stored figure with less, so **no per-person row is written
+      for the day, replaced or updated**, and what is stored stays as it was. This is
+      a day with a row whose cost amount is missing (the client still returns it as a
+      zero-dollar row, so the daily total behaves exactly as before), or, for a row
+      whose `starting_at` cannot be read (so its day is unknown, and which is still
+      left out as before), every day in that 31-day window. The normalizer warns with
+      a count, never a person, and the run note says how many days were held back.
+    - The run output carries one note, for example `report refreshed through
+      2026-12-23 04:10Z; per-person rows replaced for 175 day(s), 1 day(s) left as
+      stored`, and the per-user count gains `removed`. A newest day catches up on
+      the next daily run, once a later refresh covers it.
+    - The legacy `user_cost_report` source cannot say what is complete (it leaves
+      rows with no user out altogether), so it keeps the plain upsert. Claude API
+      Platform is unchanged: it groups by the same actor but the notice names the
+      Enterprise reports.
   - **Older raw rows:** rows stored before the actor type was kept (from the legacy
     per-user report) have no `ActorType` key at all and are treated as people when
     they carry a user id; a row that has the key but no value is `Unrecognized`.

@@ -38,7 +38,8 @@ public sealed class ClaudeEnterpriseSpendExtractor : IVendorSpendExtractor
     public bool SupportsPerUserBreakdown => true;
 
     // The Analytics API's revision window means a later pull legitimately
-    // updates recent data -- re-extraction should always overwrite.
+    // updates recent data -- re-extraction should always overwrite. The same
+    // goes for the per-person rows: see RawVendorSpendData.CoveredDays.
     public bool RequiresMonotonicUsage => false;
 
     public async Task<RawVendorSpendData> ExtractAsync(
@@ -52,9 +53,10 @@ public sealed class ClaudeEnterpriseSpendExtractor : IVendorSpendExtractor
 
         var analyticsApiKey = await LoadAnalyticsApiKeyAsync(tenantId, cancellationToken).ConfigureAwait(false);
 
-        var rows = await _costReportRepository
-            .QueryUserCostRowsAsync(analyticsApiKey, period, cancellationToken)
+        var pull = await _costReportRepository
+            .QueryUserCostPullAsync(analyticsApiKey, period, cancellationToken)
             .ConfigureAwait(false);
+        var rows = pull.Rows;
 
         var recordsByDate = rows
             .GroupBy(row => (DateOnly)row[ClaudeAnalyticsCostRowFields.RecordDate]!)
@@ -81,6 +83,9 @@ public sealed class ClaudeEnterpriseSpendExtractor : IVendorSpendExtractor
             TenantId = tenantId,
             Period = period,
             RecordsByDate = recordsByDate,
+            CoveredDays = pull.CoveredDays,
+            UnreliableDays = pull.UnreliableDays ?? [],
+            Notes = pull.Notes,
         };
     }
 
