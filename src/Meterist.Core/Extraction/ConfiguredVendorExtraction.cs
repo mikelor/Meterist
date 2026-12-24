@@ -71,10 +71,18 @@ public sealed class ConfiguredVendorExtraction
 
 public static class ExtractionExitCode
 {
+    /// <summary>The bit for "a vendor extraction failed".</summary>
+    public const int Failed = 1;
+
+    /// <summary>The bit for "nothing failed, but days were held back": a vendor left days out because a row could not be read.</summary>
+    public const int HeldBack = 2;
+
     /// <summary>
-    /// 1 if any vendor extraction failed, otherwise 0. A scheduled run has to be able to tell
-    /// that something broke; skipped and not-implemented vendors are not failures.
+    /// The sum of what happened: 0 clean, <see cref="Failed"/> if any vendor extraction failed, <see cref="HeldBack"/> if any vendor
+    /// held days back, so 3 is both. A scheduled run has to be able to tell that something broke, and that days were left as they
+    /// were; skipped and not-implemented vendors are neither.
     /// </summary>
     public static int For(IReadOnlyList<VendorExtractionResult> results) =>
-        results.Any(r => r.Status == VendorExtractionStatus.Failed) ? 1 : 0;
+        (results.Any(r => r.Status == VendorExtractionStatus.Failed) ? Failed : 0)
+        | (results.Any(r => r.HasHeldBackDays()) ? HeldBack : 0);
 }

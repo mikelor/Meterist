@@ -108,6 +108,7 @@ public sealed class ClaudeEnterpriseSpendExtractor : IVendorSpendExtractor
             Period = period,
             RecordsByDate = recordsByDate,
             CoveredDays = pull.CoveredDays,
+            HeldBackDays = unreliable.Order().ToList(),
             Notes = pull.Notes,
         };
     }

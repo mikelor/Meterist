@@ -253,8 +253,8 @@ Enterprise client decides that per 31-day window from `data_refreshed_at`; see
 could not be read: it would come out short, and Claude's daily records are overwritten
 on every pull, so the Claude Enterprise extractor treats it as unknown and leaves it out
 of the pull entirely (no raw rows, daily total, seat fee or per-person rows), keeping
-what is stored. The seat fee lives in `DailySpendRecords`, so replacing per-person rows
-never touches it.
+what is stored and reporting it loudly; the options weighed and why are in section 5.5.
+The seat fee lives in `DailySpendRecords`, so replacing per-person rows never touches it.
 
 Flagging `IsEstimated` at the schema level (rather than a documentation
 footnote) matters — any report/UI built on this later must not present an
@@ -385,6 +385,74 @@ kept out of `SpendExtractionService` so the daily scheduled extraction is untouc
   blobs, the client spend report, committed fixtures or docs. Responses are never stored, and the `gen_ai` log, which
   holds full prompts and tool content, is not read. The SQLite file holds prompt text in plain form (DPAPI protects only
   the credential), so `turns purge` and careful handling of the file and exports matter.
+
+### 5.5 A day whose cost rows cannot be read — DECIDED (2026-12-23): treat it as unknown, write nothing, and say so loudly
+
+**Decision: a day with a cost row Meterist cannot read is unknown, not empty and not zero. Nothing is written for it (no raw
+rows, daily total, seat fee or per-person rows), what is stored for it stays exactly as it was, and the run reports it
+prominently instead of looking clean.** Built for Claude Enterprise, where it came up; the rule is general.
+
+**The problem.** Claude Enterprise's daily record is overwritten on every pull (`RequiresMonotonicUsage` is false, because
+Anthropic revises recent cost). Two things can leave a day short or empty with no way to tell from the data alone:
+
+- a row whose `cost.amount` is missing, which the client turned into a zero-dollar row (`ParseAmountCentsToDollars(null)` is
+  `0`); and
+- a row whose `starting_at` cannot be read, which the client already skipped. Its day is unknown, so any day in that 31-day
+  window may be short of it, and an empty-looking day in the window may not be empty.
+
+Storing either overwrites a real figure with less, silently, and the run still says `Succeeded`.
+
+**The question that decides it, and that we cannot answer: does a missing amount mean zero, or does it mean something is
+broken?** If it means zero, counting it as $0 is exactly right and holding the day back is wrong. If it means broken, $0 silently
+corrupts the figure. Evidence: Anthropic's analytics reference says combinations with no usage or cost have no row, so a row that
+exists with no amount would be unusual; zero-cost people on a seat plan do appear as rows. On 2026-12-23 a 175-day dry run on each
+of the two real tenants (about 3,400 rows) held back no day, so every returned row, zero-cost ones included, carried an amount.
+It is rare either way; the choice is about the failure mode, not the frequency.
+
+**Options considered.**
+
+| # | Method | Good | Bad |
+|---|---|---|---|
+| 1 | **Count it as $0**: the row flows into the daily total as before | Simplest; extraction never stalls; exactly right if a missing amount really means zero; heals on the next clean pull | If the row is broken, a real day is silently understated and reads as `Succeeded`; a client report generated in between carries the low figure; nothing flags it |
+| 2 | **Fail loudly**: throw, as pagination already does for a bad cursor | Nothing wrong can be stored; cannot be missed | Coarse: one bad row stops all 175 days for that tenant, including new days and their seat fees, until a code change; if a missing amount can occur legitimately, extraction is broken for good |
+| 3 | **Unknown day: write nothing for it** (chosen) | Only the affected days are untouched; a stored figure is never overwritten with less; the rest of the data keeps flowing; heals when a clean pull arrives | Quiet by default (the run still says `Succeeded`), so it has to be made loud (below); a never-stored day is a gap until a clean pull; an unreadable `starting_at` holds back a whole 31-day window; if the omission is systematic those days never fill in; more code |
+| 4 | **Keep the higher figure** (like ChatGPT's never-lower rule) | Never loses data | Wrong tool: a new day would store the short figure as if true, and it hides the problem. ChatGPT's rule exists for a different case, a vendor trimming old data |
+| 5 | **Store the figure but mark the day provisional** | Keeps the data and labels it; reports could footnote it | A schema change and report changes; #84 already decided not to build anomalous-period flagging for now |
+
+**What we tried, in order.**
+
+1. Per-person replacement (the Anthropic restatement, #168) first kept an unreadable-amount day out of the per-person rows only
+   (a $0 row there would have overwritten a real per-person figure), and left the daily total as it was, counting a missing
+   amount as $0 (option 1 for the daily total). That was a deliberate decision at the time, for these reasons: the trigger is
+   rare, the change is small, and failing could break extraction if a real response ever omitted an amount.
+2. A review of #169 pointed out that this was inconsistent: the same days still reached daily normalization as a $0 row, and a
+   window with an unreadable day was gap-filled as empty, so a real daily total could still be overwritten with less or with zero.
+   The daily total was brought into the same rule: option 3, written into the extractor so a held-back day never reaches the
+   normalizer or the upsert, rows and gap-fill alike.
+3. Option 3 on its own was quiet. It was then made loud (below). Option 2 stays the defensible alternative if "it can never be
+   missed" is ever valued above "it keeps running".
+
+**Why option 3.** Meterist exists to remove silent manual errors, and a quietly understated number in a client deliverable is the
+worst outcome here. Option 2 is safe but turns one odd row into a full outage. Option 3 limits the damage to the affected days,
+and its one weakness, being quiet, can be fixed by reporting it.
+
+**How it is made visible.** A day that is held back is reported at every level a person or a schedule looks:
+
+- the `extract` output prints a yellow `HELD BACK` line per vendor with a count and the dates (also in `--dry-run`), and the
+  vendor's Detail note says what was left unchanged;
+- `extract` exits `2` when nothing failed but days were held back (`3` with a failure), so it is not mistaken for a failure and
+  not for success;
+- the scheduled run folds that into its own code, `16`, with a `WARNING` summary line when it is the only thing wrong (see the
+  user guide's table), so Task Scheduler's "Last Run Result" is not `0`;
+- `audit coverage` still flags a seat-priced day that was never stored, which is what a held-back first-time day is.
+
+**What would make us revisit.** If a `HELD BACK` line ever appears on a real tenant, find out which case it is (a missing amount
+or an unreadable date) from the vendor's raw response, without personal data. If the API legitimately omits `amount` on zero-cost
+rows, count a missing amount as $0 again (option 1) and keep the hold-back for an unreadable date. If held-back days become routine
+noise rather than a signal, reconsider failing (option 2) instead.
+
+Code: `ClaudeCostPull.UnreliableDays` (the client's finding), `ClaudeEnterpriseSpendExtractor` (drops those days),
+`RawVendorSpendData.HeldBackDays` and `VendorExtractionResult.HeldBackDays` (the report), `ExtractionExitCode`.
 
 ## 6. Credentials — DECIDED (2026-07-21)
 

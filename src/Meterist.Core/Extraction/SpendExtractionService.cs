@@ -210,7 +210,8 @@ public sealed class SpendExtractionService
 
             return new VendorExtractionResult(
                 extractor.VendorId, displayName, VendorExtractionStatus.Succeeded, records.Count,
-                detail, changes, userUsage, breakdown, activity, userActivity);
+                detail, changes, userUsage, breakdown, activity, userActivity,
+                HeldBackDays: rawData.HeldBackDays.Count > 0 ? rawData.HeldBackDays.Order().ToList() : null);
         }
         catch (NotImplementedException ex)
         {

@@ -557,18 +557,48 @@ static Command BuildExtractCommand(IHost host)
             WriteDryRunChanges(results);
         }
 
-        // A scheduled run has to be able to tell that something broke, so a failed vendor
-        // makes the whole command fail. Skipped and not-implemented vendors are not failures.
+        // Days a vendor left out because a row could not be read are "Succeeded" in the table, so they are said again here, in
+        // yellow, with their dates, where a clean-looking run cannot hide them.
+        WriteHeldBackDays(results);
+
+        // A scheduled run has to be able to tell that something broke, so a failed vendor makes the whole command fail
+        // (bit 1), and that days were left as they were gets its own bit (2) so it is not mistaken for a failure.
+        // Skipped and not-implemented vendors are neither.
         var exitCode = ExtractionExitCode.For(results);
-        if (exitCode != 0)
+        if ((exitCode & ExtractionExitCode.Failed) != 0)
         {
             AnsiConsole.MarkupLine($"[red]{results.Count(r => r.Status == VendorExtractionStatus.Failed)} vendor extraction(s) failed.[/]");
+        }
+
+        if ((exitCode & ExtractionExitCode.HeldBack) != 0)
+        {
+            AnsiConsole.MarkupLine(
+                $"[yellow]Exit code includes {ExtractionExitCode.HeldBack}: days were held back (see above). Nothing failed because of that, "
+                + "but those days were not updated.[/]");
         }
 
         return exitCode;
     });
 
     return extractCommand;
+}
+
+static void WriteHeldBackDays(IReadOnlyList<VendorExtractionResult> results)
+{
+    const int Shown = 10;
+
+    foreach (var result in results.Where(r => r.HasHeldBackDays()))
+    {
+        var days = result.HeldBackDays!.Order().ToList();
+        var list = string.Join(", ", days.Take(Shown).Select(d => d.ToString("yyyy-MM-dd")));
+        var more = days.Count > Shown ? $" and {days.Count - Shown} more" : string.Empty;
+
+        // Dates and a count only: the row that could not be read is never described, and no person is named.
+        AnsiConsole.MarkupLine(
+            $"[yellow]HELD BACK - {Markup.Escape(result.DisplayName)}: {days.Count} day(s) ({list}{more}) had a cost row that could not be read, "
+            + "so nothing was written for them (no daily total, seat fee or per-person rows) and what is stored was left as it was. "
+            + "They stay as they are until a clean pull reads them. See docs/architecture.md section 5.5.[/]");
+    }
 }
 
 static void WriteDryRunChanges(IReadOnlyList<VendorExtractionResult> results)

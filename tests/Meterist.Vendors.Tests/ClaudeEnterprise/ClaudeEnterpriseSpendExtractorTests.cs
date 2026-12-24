@@ -107,6 +107,7 @@ public class ClaudeEnterpriseSpendExtractorTests
         // Claude's daily records are overwritten on every pull, so a short or empty held day would replace a real stored
         // total with less. It gets no key at all: not its rows, and not the empty-day fill-in a quiet day gets.
         Assert.DoesNotContain(held, result.RecordsByDate.Keys);
+        Assert.Equal([held], result.HeldBackDays);   // reported, so the run can say so instead of looking clean
         Assert.Equal(6, result.RecordsByDate.Count);
         Assert.Single(result.RecordsByDate[fine]);
         // Every other day still has its key, so a quiet day still accrues its seat fee.
@@ -127,6 +128,21 @@ public class ClaudeEnterpriseSpendExtractorTests
         var result = await extractor.ExtractAsync("ecosync", Period, TestContext.Current.CancellationToken);
 
         Assert.Empty(result.RecordsByDate);
+        Assert.Equal(Period.EnumerateDays(), result.HeldBackDays.Order());
+    }
+
+    [Fact]
+    public async Task ExtractAsync_WhenNothingIsUnreliable_ReportsNoHeldBackDays()
+    {
+        var secretStore = new FakeSecretStore();
+        await secretStore.SetCredentialAsync(
+            "ecosync", VendorCatalog.ClaudeEnterprise.Id, "sk-ant-fake-analytics-key", TestContext.Current.CancellationToken);
+
+        var extractor = new ClaudeEnterpriseSpendExtractor(
+            secretStore, new FakeClaudeAnalyticsCostReportRepository(), NullLogger<ClaudeEnterpriseSpendExtractor>.Instance);
+        var result = await extractor.ExtractAsync("ecosync", Period, TestContext.Current.CancellationToken);
+
+        Assert.Empty(result.HeldBackDays);
     }
 
     [Fact]

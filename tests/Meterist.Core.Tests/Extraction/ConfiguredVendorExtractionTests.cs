@@ -145,6 +145,22 @@ public class ConfiguredVendorExtractionTests
         Assert.Equal(1, ExtractionExitCode.For([R(VendorExtractionStatus.Skipped), R(VendorExtractionStatus.Failed)]));
     }
 
+    [Fact]
+    public void ExitCode_HeldBackDaysAreTheirOwnBit_SoAWarningIsNotMistakenForAFailure()
+    {
+        static VendorExtractionResult R(VendorExtractionStatus s, params DateOnly[] heldBack) =>
+            new(Guid.NewGuid(), "v", s, 0, null, HeldBackDays: heldBack.Length == 0 ? null : heldBack);
+        var day = new DateOnly(2026, 11, 3);
+
+        // Nothing failed, but days were left as they were: 2, not 1, and not 0.
+        Assert.Equal(ExtractionExitCode.HeldBack, ExtractionExitCode.For([R(VendorExtractionStatus.Succeeded, day)]));
+        Assert.Equal(2, ExtractionExitCode.For([R(VendorExtractionStatus.Succeeded, day), R(VendorExtractionStatus.Skipped)]));
+        // Both at once is the sum, whether in one vendor's result or in two.
+        Assert.Equal(3, ExtractionExitCode.For([R(VendorExtractionStatus.Succeeded, day), R(VendorExtractionStatus.Failed)]));
+        // An empty set is not held-back days.
+        Assert.Equal(0, ExtractionExitCode.For([new VendorExtractionResult(Guid.NewGuid(), "v", VendorExtractionStatus.Succeeded, 0, null, HeldBackDays: [])]));
+    }
+
     private sealed class FakeSecretStore(
         IEnumerable<Guid> withCredential, string? blankValue, IReadOnlyDictionary<Guid, Exception>? readFailures = null) : ISecretStore
     {

@@ -3,19 +3,19 @@ using System.Diagnostics;
 namespace Meterist.Core.Tests.Scripts;
 
 /// <summary>
-/// Pins the exit-code matrix of scripts/RunScheduledExtraction.ps1 (a sum of independent failures: 1 extraction, 2 coverage
-/// gap, 4 roster snapshot, 8 spend-limit snapshot; so 0 to 15), which is what Task Scheduler's "Last Run Result" shows.
-/// The mapping lives in ScheduledRunResult.ps1 so it can be run here without an extraction.
+/// Pins the exit-code matrix of scripts/RunScheduledExtraction.ps1 (a sum of independent causes: 1 extraction, 2 coverage
+/// gap, 4 roster snapshot, 8 spend-limit snapshot, 16 days held back; so 0 to 31), which is what Task Scheduler's "Last Run
+/// Result" shows. The mapping lives in ScheduledRunResult.ps1 so it can be run here without an extraction.
 /// </summary>
 public class ScheduledRunResultTests
 {
-    // One row per combination of the four failures. The code is the sum of the bits, so the matrix is generated from them.
-    public static TheoryData<bool, bool, bool, bool, int> Matrix()
+    // One row per combination of the five causes. The code is the sum of the bits, so the matrix is generated from them.
+    public static TheoryData<bool, bool, bool, bool, bool, int> Matrix()
     {
-        var data = new TheoryData<bool, bool, bool, bool, int>();
-        for (var code = 0; code <= 15; code++)
+        var data = new TheoryData<bool, bool, bool, bool, bool, int>();
+        for (var code = 0; code <= 31; code++)
         {
-            data.Add((code & 1) != 0, (code & 2) != 0, (code & 4) != 0, (code & 8) != 0, code);
+            data.Add((code & 1) != 0, (code & 2) != 0, (code & 4) != 0, (code & 8) != 0, (code & 16) != 0, code);
         }
 
         return data;
@@ -23,33 +23,54 @@ public class ScheduledRunResultTests
 
     [Theory]
     [MemberData(nameof(Matrix))]
-    public void ExitCodeMatrix_IsTheSumOfTheIndependentFailures(
-        bool extractFailed, bool coverageFailed, bool rosterFailed, bool limitsFailed, int expectedCode)
+    public void ExitCodeMatrix_IsTheSumOfTheIndependentCauses(
+        bool extractFailed, bool coverageFailed, bool rosterFailed, bool limitsFailed, bool heldBackDays, int expectedCode)
     {
-        var output = Map(extractFailed, coverageFailed, rosterFailed, limitsFailed);
+        var output = Map(extractFailed, coverageFailed, rosterFailed, limitsFailed, heldBackDays);
 
         Assert.Equal(expectedCode, output.Code);
         Assert.Equal(expectedCode == 0, output.Summary.StartsWith("OK", StringComparison.Ordinal));
-        Assert.Equal(expectedCode != 0, output.Summary.StartsWith("FAILED", StringComparison.Ordinal));
+        // Held-back days alone are a warning: nothing failed, but the run is not clean. Anything else non-zero is a failure.
+        Assert.Equal(expectedCode == 16, output.Summary.StartsWith("WARNING", StringComparison.Ordinal));
+        Assert.Equal(expectedCode is not (0 or 16), output.Summary.StartsWith("FAILED", StringComparison.Ordinal));
     }
 
     [Theory]
-    [InlineData(false, false, false, false, "OK")]
-    [InlineData(true, false, false, false, "FAILED: one or more vendor extractions failed")]
-    [InlineData(false, true, false, false, "FAILED: extraction succeeded but the coverage check found missing days")]
-    [InlineData(true, true, false, false, "FAILED: extraction failures and missing days")]
-    [InlineData(false, false, true, false, "FAILED: extraction and coverage were clean but one or more roster snapshots failed")]
-    [InlineData(true, false, true, false, "FAILED: extraction failures and roster snapshot failures")]
-    [InlineData(false, true, true, false, "FAILED: missing days and roster snapshot failures")]
-    [InlineData(true, true, true, false, "FAILED: extraction failures, missing days and roster snapshot failures")]
-    [InlineData(false, false, false, true, "FAILED: extraction, coverage and roster snapshots were clean but one or more spend-limit snapshots failed")]
-    [InlineData(true, false, false, true, "FAILED: extraction failures and spend-limit snapshot failures")]
-    [InlineData(false, false, true, true, "FAILED: roster snapshot failures and spend-limit snapshot failures")]
-    [InlineData(true, true, true, true, "FAILED: extraction failures, missing days, roster snapshot failures and spend-limit snapshot failures")]
-    public void TheSummaryNamesWhatFailed(
-        bool extractFailed, bool coverageFailed, bool rosterFailed, bool limitsFailed, string summaryStart)
+    [InlineData(false, false, false, false, false, "OK")]
+    [InlineData(true, false, false, false, false, "FAILED: one or more vendor extractions failed")]
+    [InlineData(false, true, false, false, false, "FAILED: extraction succeeded but the coverage check found missing days")]
+    [InlineData(true, true, false, false, false, "FAILED: extraction failures and missing days")]
+    [InlineData(false, false, true, false, false, "FAILED: extraction and coverage were clean but one or more roster snapshots failed")]
+    [InlineData(true, false, true, false, false, "FAILED: extraction failures and roster snapshot failures")]
+    [InlineData(false, true, true, false, false, "FAILED: missing days and roster snapshot failures")]
+    [InlineData(true, true, true, false, false, "FAILED: extraction failures, missing days and roster snapshot failures")]
+    [InlineData(false, false, false, true, false, "FAILED: extraction, coverage and roster snapshots were clean but one or more spend-limit snapshots failed")]
+    [InlineData(true, false, false, true, false, "FAILED: extraction failures and spend-limit snapshot failures")]
+    [InlineData(false, false, true, true, false, "FAILED: roster snapshot failures and spend-limit snapshot failures")]
+    [InlineData(true, true, true, true, false, "FAILED: extraction failures, missing days, roster snapshot failures and spend-limit snapshot failures")]
+    [InlineData(false, false, false, false, true, "WARNING: everything else was clean, but a vendor held back days because a cost row could not be read")]
+    [InlineData(true, false, false, false, true, "FAILED: extraction failures and held-back days")]
+    [InlineData(false, true, false, false, true, "FAILED: missing days and held-back days")]
+    [InlineData(true, true, true, true, true, "FAILED: extraction failures, missing days, roster snapshot failures, spend-limit snapshot failures and held-back days")]
+    public void TheSummaryNamesWhatHappened(
+        bool extractFailed, bool coverageFailed, bool rosterFailed, bool limitsFailed, bool heldBackDays, string summaryStart)
     {
-        Assert.StartsWith(summaryStart, Map(extractFailed, coverageFailed, rosterFailed, limitsFailed).Summary);
+        Assert.StartsWith(summaryStart, Map(extractFailed, coverageFailed, rosterFailed, limitsFailed, heldBackDays).Summary);
+    }
+
+    [Theory]
+    [InlineData(false, false, false, false, 0)]
+    [InlineData(true, false, false, false, 1)]
+    [InlineData(true, true, true, true, 15)]
+    public void ACallerWrittenBeforeHeldBackDaysExisted_GetsTheSameCodesAsBefore(
+        bool extractFailed, bool coverageFailed, bool rosterFailed, bool limitsFailed, int expectedCode)
+    {
+        var script = FindScript("ScheduledRunResult.ps1");
+        var command =
+            $". '{script}'; $r = Get-ScheduledRunResult -ExtractFailed ${extractFailed} -CoverageFailed ${coverageFailed} "
+            + $"-RosterFailed ${rosterFailed} -LimitsFailed ${limitsFailed}; Write-Output \"$($r.Code)\"";
+
+        Assert.Equal(expectedCode, int.Parse(RunPwsh(command)));
     }
 
     [Theory]
@@ -107,6 +128,45 @@ public class ScheduledRunResultTests
         Assert.Contains("limits snapshot-all @tenantArgs", text);
     }
 
+    // extract's exit code is a sum: 1 = a vendor failed, 2 = nothing failed but days were held back, 3 = both. Anything else is
+    // not one of those, so it is a failure and is never read as held-back days (134 and a crash code both have bit 2 set).
+    [Theory]
+    [InlineData(0, false, false, false)]
+    [InlineData(1, true, false, false)]
+    [InlineData(2, false, true, false)]
+    [InlineData(3, true, true, false)]
+    [InlineData(4, true, false, true)]
+    [InlineData(5, true, false, true)]
+    [InlineData(134, true, false, true)]
+    [InlineData(-532462766, true, false, true)]
+    public void ExtractionsExitCode_IsReadAsASum_AndAnUnknownCodeIsAFailureNeverHeldBackDays(
+        int code, bool failed, bool heldBack, bool unexpected)
+    {
+        var script = FindScript("ScheduledRunResult.ps1");
+        var command =
+            $". '{script}'; $o = Get-ExtractionOutcome -Code {code}; Write-Output \"$($o.Failed)|$($o.HeldBack)|$($o.Unexpected)\"";
+
+        var parts = RunPwsh(command).Split('|');
+        Assert.Equal(failed, bool.Parse(parts[0]));
+        Assert.Equal(heldBack, bool.Parse(parts[1]));
+        Assert.Equal(unexpected, bool.Parse(parts[2]));
+    }
+
+    [Fact]
+    public void BothScriptsReadExtractionsExitCodeThroughTheOneFunction_AndPassHeldBackDaysOn()
+    {
+        // The scripts cannot run here without extracting for real, so pin the wiring by text; the logic itself is tested above.
+        var wrapper = File.ReadAllText(FindScript("RunScheduledExtraction.ps1"));
+        Assert.Contains("Get-ExtractionOutcome -Code $LASTEXITCODE", wrapper);
+        Assert.Contains("$heldBackDays = $extract.HeldBack", wrapper);
+        Assert.Contains("-HeldBackDays $heldBackDays", wrapper);
+
+        var all = File.ReadAllText(FindScript("ExtractAllThroughToday.ps1"));
+        Assert.Contains("Get-ExtractionOutcome -Code $code", all);
+        Assert.Contains("if ($anyFailed) { $exitCode += 1 }", all);
+        Assert.Contains("if ($anyHeldBack) { $exitCode += 2 }", all);
+    }
+
     [Fact]
     public void TheWrapperDoesNotRunTheSeatAudit_WhichNamesPeopleAndDriftsForADayAfterEverySeatChange()
     {
@@ -117,12 +177,14 @@ public class ScheduledRunResultTests
         Assert.DoesNotContain("audit seats", commands);
     }
 
-    private static (int Code, string Summary) Map(bool extractFailed, bool coverageFailed, bool rosterFailed, bool limitsFailed)
+    private static (int Code, string Summary) Map(
+        bool extractFailed, bool coverageFailed, bool rosterFailed, bool limitsFailed, bool heldBackDays = false)
     {
         var script = FindScript("ScheduledRunResult.ps1");
         var command =
             $". '{script}'; $r = Get-ScheduledRunResult -ExtractFailed ${extractFailed} -CoverageFailed ${coverageFailed} "
-            + $"-RosterFailed ${rosterFailed} -LimitsFailed ${limitsFailed}; Write-Output \"$($r.Code)|$($r.Summary)\"";
+            + $"-RosterFailed ${rosterFailed} -LimitsFailed ${limitsFailed} -HeldBackDays ${heldBackDays}; "
+            + "Write-Output \"$($r.Code)|$($r.Summary)\"";
 
         var parts = RunPwsh(command).Split('|', 2);
         return (int.Parse(parts[0]), parts[1]);

@@ -41,4 +41,12 @@ public sealed class RawVendorSpendData
     /// ever removed and rows are only inserted or updated. A day with no rows can be in the set; that says it was empty.
     /// </summary>
     public IReadOnlyCollection<DateOnly>? CoveredDays { get; init; }
+
+    /// <summary>
+    /// Days the vendor's response could not be trusted for because a row in them could not be read (see
+    /// docs/architecture.md section 5.5). They are not in <see cref="RecordsByDate"/> at all: nothing is written for them and what
+    /// is stored stays as it was. This is the report of that, so the run can say so loudly (a warning, an exit code, a scheduled-run
+    /// code) instead of looking like a clean success. Empty for most pulls.
+    /// </summary>
+    public IReadOnlyCollection<DateOnly> HeldBackDays { get; init; } = [];
 }

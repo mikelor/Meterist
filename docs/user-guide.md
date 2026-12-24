@@ -1239,22 +1239,32 @@ and writes everything to `%LOCALAPPDATA%\Meterist\logs\extract-yyyy-MM-dd.log`
 (a second run the same day appends).
 
 Its exit code, shown as the task's "Last Run Result", is `0` when everything is
-clean. Otherwise it is the **sum** of what failed, so the number tells you exactly
-what went wrong:
+clean. Otherwise it is the **sum** of what went wrong, so the number tells you exactly
+what it was:
 
-| Failure | Adds |
+| Cause | Adds |
 | --- | --- |
 | A vendor extraction failed | `1` |
 | The coverage check found missing days | `2` |
 | A roster snapshot failed | `4` |
 | A spend-limit snapshot failed | `8` |
+| Days were held back (a warning, not a failure: see below) | `16` |
 
-So `1`, `2`, `4` and `8` are each one problem alone, `3` is extraction and coverage, `5`
-is extraction and roster, `12` is roster and spend limits, `15` is all four, and so on:
-add up the rows that apply. The roster and spend-limit snapshots run even when extraction
-failed, because they are independent of it and a day without a snapshot cannot be
-reconstructed later. Before roster snapshots the codes were only `0` to `3`, and before
-spend-limit snapshots `0` to `7`; those mean the same as before.
+So `1`, `2`, `4`, `8` and `16` are each one thing alone, `3` is extraction and coverage, `5`
+is extraction and roster, `12` is roster and spend limits, `15` is all four failures, `17` is an
+extraction failure plus held-back days, and so on: add up the rows that apply. The roster and
+spend-limit snapshots run even when extraction failed, because they are independent of it and a
+day without a snapshot cannot be reconstructed later. Before roster snapshots the codes were only
+`0` to `3`, before spend-limit snapshots `0` to `7`, and before held-back days `0` to `15`; those
+mean the same as before.
+
+**Held-back days (`16`).** Nothing failed, but a vendor left days out of the pull because a cost row
+in them could not be read (Claude Enterprise: a row with no cost amount, or a row whose date cannot
+be read, which taints its 31-day window). Those days are **unknown, not zero**: nothing is written
+for them and what is stored stays exactly as it was, so a real figure is never overwritten with
+less. The run says so in yellow (`HELD BACK`, with the dates) and the summary line starts
+`WARNING`, not `OK`. See [a day is held back](#a-day-is-held-back) below, and
+`docs/architecture.md` section 5.5 for why this is handled this way.
 
 **What counts as a spend-limit failure.** Only a vendor with a spend-limit source and a stored
 credential is attempted; one without a credential is skipped, not failed. A key the vendor
@@ -1297,12 +1307,24 @@ the vendors the tenant has a stored credential for and shows the rest as
 a tenant such as one with only Claude API Platform needs no special handling.
 Without the flag, a vendor with no credential is a failure.
 
-**Exit code of `extract`.** `extract` now exits `1` when any vendor extraction
-failed (it used to exit `0` regardless), so scripts and schedulers can detect
-failures. Skipped and not-implemented vendors don't count as failures.
+**Exit code of `extract`.** It is a sum: `1` when any vendor extraction failed (it used to exit
+`0` regardless), `2` when nothing failed but a vendor held days back (see
+[a day is held back](#a-day-is-held-back)), and `3` for both, so scripts and schedulers can
+detect each. Skipped and not-implemented vendors count as neither. `ExtractAllThroughToday.ps1`
+combines its tenants the same way (and treats any other non-zero code as a failure), and the
+scheduled wrapper maps the `2` to its own `16`.
 
 ## Troubleshooting
 
+- **A day is held back.** <a id="a-day-is-held-back"></a>`extract` prints a yellow line such as `HELD BACK - Claude Enterprise: 1 day(s)
+  (2026-12-21) had a cost row that could not be read`, exits with `2` (or `3`), and the daily run ends with `16` and a `WARNING`.
+  Nothing was written for those days: no daily total, no seat fee, no per-person rows, and what was stored is exactly as it was.
+  Nothing is lost, and it clears by itself the next time a clean pull reads the day, so **first run the extraction again later**
+  (`extract --dry-run` shows whether it still happens). If it keeps happening for the same day, the vendor's response has changed
+  shape: a row has no `cost.amount`, or its `starting_at` is missing or unreadable (that one holds back the whole 31-day window, and
+  names no day of its own). Check the vendor's analytics cost response for that day against the reference in
+  `docs/vendor-integration-reference.md`. A day that was never stored shows up as a gap in `audit coverage` until it is read. The
+  message and the log name days and counts only, never a row or a person.
 - **"The stored credentials for tenant ... could not be read."** The tenant has a credential file, but it will not
   decrypt (or is damaged). Credentials are encrypted for **one Windows account on one machine**, so this almost always
   means Meterist is running as a different user (a scheduled task must run as the account that stored them) or on a

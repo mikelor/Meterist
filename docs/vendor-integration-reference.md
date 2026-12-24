@@ -129,9 +129,14 @@ not adopted.
       `starting_at` cannot be read (so its day is unknown, and which is still left out
       of the rows as before), every day in that 31-day window. A day that was never
       stored stays absent, so `audit coverage` flags a missing seat day until a clean
-      pull. The run logs a warning with a count, never a person, and the run note says
-      how many days were held back. (Both real tenants' 175-day dry runs on 2026-12-23
-      held back none: no returned row was missing its amount.)
+      pull. It is reported loudly, not left to read as a clean run: a count-only warning
+      in the log, a note in the Detail column, a yellow `HELD BACK` line with the dates
+      from `extract`, exit code `2` from `extract` and `16` (a `WARNING`) from the
+      scheduled run. (Both real tenants' 175-day dry runs on 2026-12-23 held back none:
+      no returned row was missing its amount.) The options weighed (count it as $0, fail
+      loudly, hold it back, keep the higher figure, mark it provisional), why this one
+      was chosen and what would make us revisit it are in `docs/architecture.md`
+      section 5.5.
     - The run output carries one note, for example `Claude Enterprise report: oldest
       window last refreshed 2026-12-23 04:10Z; per-person rows replaced for 175
       day(s), 1 day(s) left as stored`, and the per-user count gains `removed`. The
