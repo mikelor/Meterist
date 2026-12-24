@@ -343,6 +343,14 @@ public class ClaudeEnterpriseUserUsageNormalizerTests
             return Task.FromResult(new UserUsageUpsertResult(count, 0, 0));
         }
 
+        public Task<UserUsageUpsertResult> ReplaceDaysAsync(
+            string tenantId, Guid vendorId, IReadOnlyCollection<DateOnly> coveredDays, IEnumerable<UserDailyUsageRecord> records,
+            CancellationToken cancellationToken = default) => UpsertAsync(records, cancellationToken);
+
+        public Task<UserUsageUpsertResult> PlanReplaceDaysAsync(
+            string tenantId, Guid vendorId, IReadOnlyCollection<DateOnly> coveredDays, IEnumerable<UserDailyUsageRecord> records,
+            CancellationToken cancellationToken = default) => PlanUpsertAsync(records, cancellationToken);
+
         public Task<IReadOnlyList<UserDailyUsageRecord>> GetAsync(
             string tenantId, Guid vendorId, DateRange range, CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyList<UserDailyUsageRecord>>([]);

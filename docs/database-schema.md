@@ -93,8 +93,13 @@ users on a day is the number of distinct `UserId`s.
 on `(TenantId, VendorId, Date, UserId)`, **unique**. Storing a user-day already
 stored is an upsert against this index, replacing every field. Rows absent from a
 later pull are **not** deleted: the vendors return only users with usage, so an
-absent row may just be a window edge. A single batch holding two rows for one key
-is rejected.
+absent row may just be a window edge. **Exception, Claude Enterprise:** Anthropic
+revises recent cost (usage first reported with no actor is later given one), so for
+the days a response is known to be complete and fresh (`RawVendorSpendData.CoveredDays`)
+the stored rows are replaced: a row the response no longer has is removed, which
+clears a stale `unattributed` row once its cost has been assigned to a person. Other
+days, other tenants and other vendors are never touched. A single batch holding two
+rows for one key is rejected.
 
 **Personal data.** Users are named in reports by operator decision, so this table
 holds names and emails. Keep them out of logs at Information level and above and

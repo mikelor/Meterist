@@ -581,6 +581,14 @@ public class SeatAuditorTests
         public Task<UserUsageUpsertResult> PlanUpsertAsync(IEnumerable<UserDailyUsageRecord> records, CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
 
+        public Task<UserUsageUpsertResult> ReplaceDaysAsync(
+            string tenantId, Guid vendorId, IReadOnlyCollection<DateOnly> coveredDays, IEnumerable<UserDailyUsageRecord> records,
+            CancellationToken cancellationToken = default) => throw new NotSupportedException();
+
+        public Task<UserUsageUpsertResult> PlanReplaceDaysAsync(
+            string tenantId, Guid vendorId, IReadOnlyCollection<DateOnly> coveredDays, IEnumerable<UserDailyUsageRecord> records,
+            CancellationToken cancellationToken = default) => throw new NotSupportedException();
+
         public Task<IReadOnlyList<UserDailyUsageRecord>> GetAsync(
             string tenantId, Guid vendorId, DateRange range, CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyList<UserDailyUsageRecord>>(

@@ -230,12 +230,27 @@ raw records already stored (`backfill user-usage`), so history can be populated
 without calling the vendor again.
 
 `IUserDailyUsageRepository` (`Meterist.Core.Persistence`) offers `UpsertAsync`,
-`PlanUpsertAsync` (a dry run that writes nothing) and `GetAsync(tenant, vendor,
-period)`. An upsert replaces every field of an existing user-day and never
-deletes rows missing from the input, because the vendors return only users with
-usage. A row exists only for a user-day with usage, so active users are the
-distinct `UserId`s on a day. Per-user views must reconcile to the daily totals;
-the adapters that populate this table (later issues) are where that is checked.
+`PlanUpsertAsync` (a dry run that writes nothing), `ReplaceDaysAsync` and
+`PlanReplaceDaysAsync`, and `GetAsync(tenant, vendor, period)`. An upsert replaces
+every field of an existing user-day and never deletes rows missing from the input,
+because the vendors return only users with usage. A row exists only for a user-day
+with usage, so active users are the distinct `UserId`s on a day. Per-user views must
+reconcile to the daily totals; the adapters that populate this table (later issues)
+are where that is checked.
+
+**Replacing days (Claude Enterprise, 2026-12-23).** Anthropic revises recent cost
+after the fact: usage first reported with no actor or product is later given one,
+and November and December 2026 were restated. A stored `unattributed` row then
+outlives the report that produced it and the same cost is counted twice. A vendor
+that revises days says so by setting `RawVendorSpendData.CoveredDays`, the days its
+response is the complete, current answer for (a day with no rows can be one). For
+those days `ReplaceDaysAsync` makes the stored rows exactly the response's rows and
+removes the rest, in one save; rows on any other day are only inserted or updated.
+`CoveredDays` null (the default, and every other vendor) keeps the plain upsert, so
+**nothing is ever removed unless the vendor said the day was complete**. The Claude
+Enterprise client decides that per 31-day window from `data_refreshed_at`; see
+`docs/vendor-integration-reference.md`. The seat fee lives in `DailySpendRecords`,
+so replacing per-person rows never touches it.
 
 Flagging `IsEstimated` at the schema level (rather than a documentation
 footnote) matters — any report/UI built on this later must not present an

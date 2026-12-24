@@ -466,6 +466,97 @@ public class SpendExtractionServiceTests
     }
 
     [Fact]
+    public async Task ExtractAsync_WhenThePullNamesCoveredDays_ReplacesThosePerUserDays_InsteadOfUpserting()
+    {
+        var vendorId = Guid.NewGuid();
+        var userRepo = new FakeUserRepository();
+        var covered = new[] { Period.Start, Period.Start.AddDays(1) };
+        var raw = new RawVendorSpendData
+        {
+            VendorId = vendorId,
+            TenantId = "ecosync",
+            Period = Period,
+            RecordsByDate = new Dictionary<DateOnly, IReadOnlyList<IReadOnlyDictionary<string, object?>>>(),
+            CoveredDays = covered,
+        };
+
+        var service = new SpendExtractionService(
+            [new FakeExtractor(vendorId, raw)],
+            [new FakeNormalizer(vendorId, [new() { TenantId = "ecosync", VendorId = vendorId, Date = Period.Start }])],
+            new FakeRawExtractionRepository(), new FakeDailySpendRepository(),
+            new FakeVendorRateConfigRepository(), NullLogger<SpendExtractionService>.Instance,
+            [new FakeUserNormalizer(vendorId, [new() { TenantId = "ecosync", VendorId = vendorId, Date = Period.Start, UserId = "u1" }])],
+            userRepo);
+
+        var result = Assert.Single(await service.ExtractAsync(
+            "ecosync", Period, cancellationToken: TestContext.Current.CancellationToken));
+
+        Assert.Equal(VendorExtractionStatus.Succeeded, result.Status);
+        Assert.Equal(covered, Assert.Single(userRepo.ReplaceCalls));
+        Assert.Equal(0, userRepo.Planned);
+        Assert.Empty(userRepo.PlannedReplaceCalls);
+    }
+
+    [Fact]
+    public async Task ExtractAsync_DryRun_WhenThePullNamesCoveredDays_PlansTheReplaceAndWritesNothing()
+    {
+        var vendorId = Guid.NewGuid();
+        var userRepo = new FakeUserRepository();
+        var raw = new RawVendorSpendData
+        {
+            VendorId = vendorId,
+            TenantId = "ecosync",
+            Period = Period,
+            RecordsByDate = new Dictionary<DateOnly, IReadOnlyList<IReadOnlyDictionary<string, object?>>>(),
+            CoveredDays = [Period.Start],
+        };
+
+        var service = new SpendExtractionService(
+            [new FakeExtractor(vendorId, raw)],
+            [new FakeNormalizer(vendorId, [new() { TenantId = "ecosync", VendorId = vendorId, Date = Period.Start }])],
+            new FakeRawExtractionRepository(), new FakeDailySpendRepository(),
+            new FakeVendorRateConfigRepository(), NullLogger<SpendExtractionService>.Instance,
+            [new FakeUserNormalizer(vendorId, [new() { TenantId = "ecosync", VendorId = vendorId, Date = Period.Start, UserId = "u1" }])],
+            userRepo);
+
+        await service.ExtractAsync("ecosync", Period, cancellationToken: TestContext.Current.CancellationToken, dryRun: true);
+
+        Assert.Single(userRepo.PlannedReplaceCalls);
+        Assert.Empty(userRepo.ReplaceCalls);
+        Assert.Empty(userRepo.Upserted);
+    }
+
+    [Fact]
+    public async Task ExtractAsync_WhenThePullNamesNoCoveredDays_StillOnlyUpserts()
+    {
+        var vendorId = Guid.NewGuid();
+        var userRepo = new FakeUserRepository();
+
+        var service = new SpendExtractionService(
+            [new FakeExtractor(vendorId, EmptyRawData(vendorId))],
+            [new FakeNormalizer(vendorId, [new() { TenantId = "ecosync", VendorId = vendorId, Date = Period.Start }])],
+            new FakeRawExtractionRepository(), new FakeDailySpendRepository(),
+            new FakeVendorRateConfigRepository(), NullLogger<SpendExtractionService>.Instance,
+            [new FakeUserNormalizer(vendorId, [new() { TenantId = "ecosync", VendorId = vendorId, Date = Period.Start, UserId = "u1" }])],
+            userRepo);
+
+        await service.ExtractAsync("ecosync", Period, cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Empty(userRepo.ReplaceCalls);
+        Assert.Single(userRepo.Upserted);
+    }
+
+    [Fact]
+    public void WouldChangeOtherStoredData_CountsRemovedPerUserRows()
+    {
+        var result = new VendorExtractionResult(
+            Guid.NewGuid(), "Vendor", VendorExtractionStatus.Succeeded, 0, null, UserUsage: new UserUsageUpsertResult(0, 0, 40, 2));
+
+        Assert.True(result.WouldChangeOtherStoredData());
+        Assert.Contains("2 removed", result.UserUsage!.Summarize());
+    }
+
+    [Fact]
     public async Task ExtractAsync_VendorWithNoUserNormalizer_LeavesPerUserStorageUntouched()
     {
         var vendorId = Guid.NewGuid();
@@ -1045,6 +1136,29 @@ public class SpendExtractionServiceTests
             IEnumerable<UserDailyUsageRecord> records, CancellationToken cancellationToken = default)
         {
             Planned += records.Count();
+            return Task.FromResult(new UserUsageUpsertResult(records.Count(), 0, 0));
+        }
+
+        /// <summary>The covered days of each replace, in call order; empty when the vendor never said.</summary>
+        public List<IReadOnlyCollection<DateOnly>> ReplaceCalls { get; } = [];
+
+        public List<IReadOnlyCollection<DateOnly>> PlannedReplaceCalls { get; } = [];
+
+        public Task<UserUsageUpsertResult> ReplaceDaysAsync(
+            string tenantId, Guid vendorId, IReadOnlyCollection<DateOnly> coveredDays, IEnumerable<UserDailyUsageRecord> records,
+            CancellationToken cancellationToken = default)
+        {
+            var list = records.ToList();
+            ReplaceCalls.Add(coveredDays);
+            Upserted.AddRange(list);
+            return Task.FromResult(new UserUsageUpsertResult(list.Count, 0, 0));
+        }
+
+        public Task<UserUsageUpsertResult> PlanReplaceDaysAsync(
+            string tenantId, Guid vendorId, IReadOnlyCollection<DateOnly> coveredDays, IEnumerable<UserDailyUsageRecord> records,
+            CancellationToken cancellationToken = default)
+        {
+            PlannedReplaceCalls.Add(coveredDays);
             return Task.FromResult(new UserUsageUpsertResult(records.Count(), 0, 0));
         }
 

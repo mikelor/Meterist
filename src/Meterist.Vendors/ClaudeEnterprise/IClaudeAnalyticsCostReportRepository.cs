@@ -3,6 +3,21 @@ using Meterist.Core.Vendors;
 namespace Meterist.Vendors.ClaudeEnterprise;
 
 /// <summary>
+/// What one pull of the cost report returned: the rows, and which days they are the complete, current answer for.
+/// </summary>
+/// <param name="Rows">One row per (actor, product, day) across the period, keyed by <see cref="ClaudeAnalyticsCostRowFields"/>.</param>
+/// <param name="CoveredDays">
+/// The days the response is known to be complete and fresh for, including days with no rows. Null when the source cannot say
+/// (the legacy report, or a test double), which means nothing stored for those days is ever removed. Empty when it could say and
+/// no day qualified.
+/// </param>
+/// <param name="Notes">Plain-language notes for the run output. They name no person.</param>
+public sealed record ClaudeCostPull(
+    IReadOnlyList<IReadOnlyDictionary<string, object?>> Rows,
+    IReadOnlyCollection<DateOnly>? CoveredDays,
+    IReadOnlyList<string> Notes);
+
+/// <summary>
 /// Seam between ClaudeEnterpriseSpendExtractor and the Claude Enterprise
 /// Analytics API's user_cost_report endpoint, per docs/architecture.md §11:
 /// real access on one side (HttpClaudeAnalyticsCostReportRepository), a
@@ -18,4 +33,12 @@ public interface IClaudeAnalyticsCostReportRepository
     /// </summary>
     Task<IReadOnlyList<IReadOnlyDictionary<string, object?>>> QueryUserCostRowsAsync(
         string analyticsApiKey, DateRange period, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// The same rows, with the days they are complete for. The default knows nothing about completeness, so it reports no covered
+    /// days at all and a caller that stores the result only ever inserts or updates; a source that can tell overrides it.
+    /// </summary>
+    async Task<ClaudeCostPull> QueryUserCostPullAsync(
+        string analyticsApiKey, DateRange period, CancellationToken cancellationToken = default) =>
+        new(await QueryUserCostRowsAsync(analyticsApiKey, period, cancellationToken).ConfigureAwait(false), null, []);
 }

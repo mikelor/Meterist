@@ -62,6 +62,41 @@ public class ClaudeEnterpriseSpendExtractorTests
     }
 
     [Fact]
+    public async Task ExtractAsync_PassesTheCoveredDaysAndNotesFromThePullThrough()
+    {
+        var secretStore = new FakeSecretStore();
+        await secretStore.SetCredentialAsync(
+            "ecosync", VendorCatalog.ClaudeEnterprise.Id, "sk-ant-fake-analytics-key", TestContext.Current.CancellationToken);
+        var covered = new[] { new DateOnly(2026, 7, 19), new DateOnly(2026, 7, 20) };
+        var repository = new FakeClaudeAnalyticsCostReportRepository { CoveredDays = covered, Notes = ["refreshed note"] };
+
+        var extractor = new ClaudeEnterpriseSpendExtractor(
+            secretStore, repository, NullLogger<ClaudeEnterpriseSpendExtractor>.Instance);
+        var result = await extractor.ExtractAsync("ecosync", Period, TestContext.Current.CancellationToken);
+
+        Assert.Equal(covered, result.CoveredDays);
+        Assert.Equal(["refreshed note"], result.Notes);
+        // The daily zero-fill is unchanged by coverage: every day of the period still has a key.
+        Assert.Equal(7, result.RecordsByDate.Count);
+    }
+
+    [Fact]
+    public async Task ExtractAsync_FromASourceThatCannotSayWhatIsComplete_ReportsNoCoveredDays()
+    {
+        var secretStore = new FakeSecretStore();
+        await secretStore.SetCredentialAsync(
+            "ecosync", VendorCatalog.ClaudeEnterprise.Id, "sk-ant-fake-analytics-key", TestContext.Current.CancellationToken);
+
+        var extractor = new ClaudeEnterpriseSpendExtractor(
+            secretStore, new RowsOnlyClaudeCostRepository(), NullLogger<ClaudeEnterpriseSpendExtractor>.Instance);
+        var result = await extractor.ExtractAsync("ecosync", Period, TestContext.Current.CancellationToken);
+
+        // Null selects the plain upsert path in the extraction service, so nothing stored is ever removed.
+        Assert.Null(result.CoveredDays);
+        Assert.Empty(result.Notes);
+    }
+
+    [Fact]
     public async Task ExtractAsync_WithNoCredentialConfigured_ThrowsInvalidOperation()
     {
         var extractor = new ClaudeEnterpriseSpendExtractor(

@@ -304,6 +304,17 @@ public sealed class SpendExtractionService
 
         var rows = normalizer.Normalize(rawData, applicableRates);
 
+        // A vendor that revises recent days says which days its response is complete for; those are replaced, so a cost the
+        // vendor has since moved to another person leaves nothing behind. Without that, rows are only inserted or updated.
+        if (rawData.CoveredDays is { } covered)
+        {
+            return dryRun
+                ? await _userDailyUsageRepository
+                    .PlanReplaceDaysAsync(rawData.TenantId, vendorId, covered, rows, cancellationToken).ConfigureAwait(false)
+                : await _userDailyUsageRepository
+                    .ReplaceDaysAsync(rawData.TenantId, vendorId, covered, rows, cancellationToken).ConfigureAwait(false);
+        }
+
         return dryRun
             ? await _userDailyUsageRepository.PlanUpsertAsync(rows, cancellationToken).ConfigureAwait(false)
             : await _userDailyUsageRepository.UpsertAsync(rows, cancellationToken).ConfigureAwait(false);

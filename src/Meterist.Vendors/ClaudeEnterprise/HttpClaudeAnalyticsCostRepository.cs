@@ -63,6 +63,18 @@ public sealed class HttpClaudeAnalyticsCostRepository : IClaudeAnalyticsCostRepo
     }
 
     public async Task<IReadOnlyList<IReadOnlyDictionary<string, object?>>> QueryUserCostRowsAsync(
+        string analyticsApiKey, DateRange period, CancellationToken cancellationToken = default) =>
+        (await QueryUserCostPullAsync(analyticsApiKey, period, cancellationToken).ConfigureAwait(false)).Rows;
+
+    /// <summary>
+    /// The rows plus the days they are complete for. Anthropic revises recent cost after the fact (usage first reported with no
+    /// actor or product is later given one, and November and December 2026 were restated), so a stored per-person row can
+    /// outlive the report that produced it. A day counts as covered when the window that holds it came back whole (a
+    /// <c>data</c> list on every page and every row readable) and <c>data_refreshed_at</c> is after the day ended. A day that
+    /// has not ended by then, or that sits in a window that did not come back whole, is left out so nothing is removed on
+    /// the strength of it. A window with no data has a null <c>data_refreshed_at</c> and so cannot be shown fresh either.
+    /// </summary>
+    public async Task<ClaudeCostPull> QueryUserCostPullAsync(
         string analyticsApiKey, DateRange period, CancellationToken cancellationToken = default)
     {
         var earliestByLookback = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(-MaxLookbackDays));
@@ -79,8 +91,11 @@ public sealed class HttpClaudeAnalyticsCostRepository : IClaudeAnalyticsCostRepo
         }
 
         var rows = new List<IReadOnlyDictionary<string, object?>>();
+        var covered = new HashSet<DateOnly>();
         var windowStart = effectiveStart;
         var periodEndExclusive = period.End.AddDays(1);
+        DateTimeOffset? oldestRefresh = null;
+        var incompleteWindows = 0;
 
         for (var windowIndex = 0; windowStart <= period.End; windowIndex++)
         {
@@ -94,26 +109,81 @@ public sealed class HttpClaudeAnalyticsCostRepository : IClaudeAnalyticsCostRepo
             var windowEndExclusive = windowStart.AddDays(MaxWindowSpanDays);
             var actualEndingAt = windowEndExclusive < periodEndExclusive ? windowEndExclusive : periodEndExclusive;
 
-            await QueryWindowAsync(analyticsApiKey, windowStart, actualEndingAt, rows, cancellationToken)
+            var window = await QueryWindowAsync(analyticsApiKey, windowStart, actualEndingAt, rows, cancellationToken)
                 .ConfigureAwait(false);
+
+            if (window.Incomplete)
+            {
+                incompleteWindows++;
+            }
+
+            if (window.OldestRefresh is { } refreshed && (oldestRefresh is null || refreshed < oldestRefresh))
+            {
+                oldestRefresh = refreshed;
+            }
+
+            AddCoveredDays(covered, windowStart, actualEndingAt, window);
 
             windowStart = windowStart.AddDays(MaxWindowSpanDays);
         }
 
         _logger.LogDebug(
-            "Claude Enterprise analytics cost returned {RowCount} (actor, product, day) row(s) for {PeriodStart} to {PeriodEnd}.",
-            rows.Count, period.Start, period.End);
+            "Claude Enterprise analytics cost returned {RowCount} (actor, product, day) row(s) for {PeriodStart} to {PeriodEnd}, "
+            + "complete and fresh for {CoveredDays} day(s).",
+            rows.Count, period.Start, period.End, covered.Count);
 
-        return rows;
+        return new ClaudeCostPull(rows, covered, DescribeCoverage(period, effectiveStart, covered.Count, oldestRefresh, incompleteWindows));
     }
 
-    private async Task QueryWindowAsync(
+    // Days in the window whose whole UTC day ended before the data was last refreshed, in a window that came back whole.
+    private static void AddCoveredDays(HashSet<DateOnly> covered, DateOnly windowStart, DateOnly windowEndExclusive, WindowOutcome window)
+    {
+        if (window.Incomplete || window.OldestRefresh is not { } refreshed)
+        {
+            return;
+        }
+
+        for (var day = windowStart; day < windowEndExclusive; day = day.AddDays(1))
+        {
+            var dayEnded = new DateTimeOffset(day.AddDays(1).ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc));
+            if (dayEnded <= refreshed && !window.UnreadableDays.Contains(day))
+            {
+                covered.Add(day);
+            }
+        }
+    }
+
+    // A note for the run output: how far the replace went, and why anything was left as stored. It names no person.
+    private static IReadOnlyList<string> DescribeCoverage(
+        DateRange period, DateOnly effectiveStart, int coveredCount, DateTimeOffset? oldestRefresh, int incompleteWindows)
+    {
+        var requested = effectiveStart > period.End ? 0 : period.End.DayNumber - effectiveStart.DayNumber + 1;
+        var leftAsStored = requested - coveredCount;
+
+        var note = oldestRefresh is { } refreshed
+            ? $"Claude Enterprise report refreshed through {refreshed.UtcDateTime:yyyy-MM-dd HH:mm}Z; per-person rows replaced for {coveredCount} day(s)"
+            : $"Claude Enterprise report gave no refresh time; per-person rows replaced for {coveredCount} day(s)";
+
+        if (leftAsStored > 0)
+        {
+            note += $", {leftAsStored} day(s) left as stored (not yet refreshed past the day";
+            note += incompleteWindows > 0
+                ? $", or in {incompleteWindows} window(s) that did not come back whole)"
+                : ")";
+        }
+
+        return [note];
+    }
+
+    private async Task<WindowOutcome> QueryWindowAsync(
         string analyticsApiKey,
         DateOnly windowStart,
         DateOnly windowEndExclusive,
         List<IReadOnlyDictionary<string, object?>> rows,
         CancellationToken cancellationToken)
     {
+        var outcome = new WindowOutcome();
+
         var startingAt = FormatTimestamp(windowStart.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc));
         var endingAt = FormatTimestamp(windowEndExclusive.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc));
 
@@ -144,6 +214,14 @@ public sealed class HttpClaudeAnalyticsCostRepository : IClaudeAnalyticsCostRepo
                 ?? throw new InvalidOperationException(
                     "Claude Enterprise analytics cost response deserialized to null.");
 
+            // A response with no data list at all is not the same as an empty one: nothing says the window is complete.
+            if (report.Data is null)
+            {
+                outcome.Incomplete = true;
+            }
+
+            NoteRefresh(outcome, report.DataRefreshedAt, report.Data?.Count ?? 0);
+
             foreach (var row in report.Data ?? [])
             {
                 // DateOnly.TryParse rejects a full ISO datetime with a time/"Z" part, so parse as a
@@ -152,13 +230,27 @@ public sealed class HttpClaudeAnalyticsCostRepository : IClaudeAnalyticsCostRepo
                         row.StartingAt, CultureInfo.InvariantCulture,
                         DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var startingAtUtc))
                 {
+                    // Left out of the rows as before, but no longer silently: a row whose day cannot be read means the
+                    // window cannot be called complete, so nothing in it is replaced.
+                    outcome.Incomplete = true;
+                    _logger.LogWarning(
+                        "Claude Enterprise analytics cost returned a row with a missing or unreadable starting_at; "
+                        + "the window starting {WindowStart} will not replace stored per-person rows.",
+                        windowStart);
                     continue;
+                }
+
+                var rowDate = DateOnly.FromDateTime(startingAtUtc);
+                if (row.Cost?.Amount is null)
+                {
+                    // Stored as zero as before, but that day is not one to replace other rows on.
+                    outcome.UnreadableDays.Add(rowDate);
                 }
 
                 var actor = row.Group?.Actor;
                 rows.Add(new Dictionary<string, object?>
                 {
-                    [ClaudeAnalyticsCostRowFields.RecordDate] = DateOnly.FromDateTime(startingAtUtc),
+                    [ClaudeAnalyticsCostRowFields.RecordDate] = rowDate,
                     // "amount" is a decimal string in cents, so dividing by 100 is load-bearing.
                     [ClaudeAnalyticsCostRowFields.AmountUsd] = ParseAmountCentsToDollars(row.Cost?.Amount),
                     [ClaudeAnalyticsCostRowFields.UserId] = actor?.UserId,
@@ -173,7 +265,7 @@ public sealed class HttpClaudeAnalyticsCostRepository : IClaudeAnalyticsCostRepo
 
             if (!report.HasMore)
             {
-                return;
+                return outcome;
             }
 
             // Checked before another request goes out: a blank cursor would be sent as an empty
@@ -228,15 +320,59 @@ public sealed class HttpClaudeAnalyticsCostRepository : IClaudeAnalyticsCostRepo
         response.EnsureSuccessStatusCode();
     }
 
+    // data_refreshed_at is null, with an empty data list, when the window has no data; it says nothing about freshness then. A
+    // page that has rows but no usable refresh time cannot be shown fresh at all, so it makes the window incomplete.
+    private static void NoteRefresh(WindowOutcome outcome, string? dataRefreshedAt, int rowCount)
+    {
+        if (string.IsNullOrWhiteSpace(dataRefreshedAt))
+        {
+            if (rowCount > 0)
+            {
+                outcome.Incomplete = true;
+            }
+
+            return;
+        }
+
+        if (!DateTimeOffset.TryParse(
+                dataRefreshedAt, CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var refreshed))
+        {
+            outcome.Incomplete = true;
+            return;
+        }
+
+        if (outcome.OldestRefresh is null || refreshed < outcome.OldestRefresh)
+        {
+            outcome.OldestRefresh = refreshed;
+        }
+    }
+
     private static decimal ParseAmountCentsToDollars(string? amount) =>
         amount is null ? 0m : decimal.Parse(amount, NumberStyles.Number, CultureInfo.InvariantCulture) / 100m;
 
     private static string FormatTimestamp(DateTime utc) => utc.ToString("yyyy-MM-ddTHH:mm:ssZ");
 
+    // What one window's pages said about how far to trust them.
+    private sealed class WindowOutcome
+    {
+        /// <summary>The oldest data_refreshed_at across the window's pages; null when none gave a usable one.</summary>
+        public DateTimeOffset? OldestRefresh { get; set; }
+
+        /// <summary>True when a page had no data list, a row could not be read, or a page with rows had no usable refresh time.</summary>
+        public bool Incomplete { get; set; }
+
+        /// <summary>Days with a row whose cost amount was missing, which are stored as zero but not replaced on.</summary>
+        public HashSet<DateOnly> UnreadableDays { get; } = [];
+    }
+
     private sealed class CostReportDto
     {
         [JsonPropertyName("data")]
         public List<CostRowDto>? Data { get; set; }
+
+        [JsonPropertyName("data_refreshed_at")]
+        public string? DataRefreshedAt { get; set; }
 
         [JsonPropertyName("has_more")]
         public bool HasMore { get; set; }

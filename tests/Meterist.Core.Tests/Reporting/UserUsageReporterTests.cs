@@ -251,6 +251,14 @@ public class UserUsageReporterTests
         public Task<UserUsageUpsertResult> PlanUpsertAsync(
             IEnumerable<UserDailyUsageRecord> records, CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
+
+        public Task<UserUsageUpsertResult> ReplaceDaysAsync(
+            string tenantId, Guid vendorId, IReadOnlyCollection<DateOnly> coveredDays, IEnumerable<UserDailyUsageRecord> records,
+            CancellationToken cancellationToken = default) => throw new NotSupportedException();
+
+        public Task<UserUsageUpsertResult> PlanReplaceDaysAsync(
+            string tenantId, Guid vendorId, IReadOnlyCollection<DateOnly> coveredDays, IEnumerable<UserDailyUsageRecord> records,
+            CancellationToken cancellationToken = default) => throw new NotSupportedException();
     }
 
     private sealed class FakeDaily(IReadOnlyList<DailySpendRecord> rows) : IDailySpendRepository

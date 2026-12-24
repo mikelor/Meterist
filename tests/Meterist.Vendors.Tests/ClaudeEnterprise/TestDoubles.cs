@@ -14,6 +14,11 @@ internal sealed class FakeClaudeAnalyticsCostReportRepository(
 
     public DateRange? ReceivedPeriod { get; private set; }
 
+    /// <summary>What the pull reports as complete; null, the default, is a source that cannot say.</summary>
+    public IReadOnlyCollection<DateOnly>? CoveredDays { get; init; }
+
+    public IReadOnlyList<string> Notes { get; init; } = [];
+
     public Task<IReadOnlyList<IReadOnlyDictionary<string, object?>>> QueryUserCostRowsAsync(
         string analyticsApiKey, DateRange period, CancellationToken cancellationToken = default)
     {
@@ -21,4 +26,16 @@ internal sealed class FakeClaudeAnalyticsCostReportRepository(
         ReceivedPeriod = period;
         return Task.FromResult(rowsToReturn);
     }
+
+    public async Task<ClaudeCostPull> QueryUserCostPullAsync(
+        string analyticsApiKey, DateRange period, CancellationToken cancellationToken = default) =>
+        new(await QueryUserCostRowsAsync(analyticsApiKey, period, cancellationToken), CoveredDays, Notes);
+}
+
+/// <summary>A source with only the rows method, as the legacy report is: it relies on the interface's default pull.</summary>
+internal sealed class RowsOnlyClaudeCostRepository : IClaudeAnalyticsCostReportRepository
+{
+    public Task<IReadOnlyList<IReadOnlyDictionary<string, object?>>> QueryUserCostRowsAsync(
+        string analyticsApiKey, DateRange period, CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<IReadOnlyDictionary<string, object?>>>([]);
 }

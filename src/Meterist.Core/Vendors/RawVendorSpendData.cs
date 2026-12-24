@@ -33,4 +33,12 @@ public sealed class RawVendorSpendData
     /// was skipped, narrowed or failed. They name no person. Empty for most pulls.
     /// </summary>
     public IReadOnlyList<string> Notes { get; init; } = [];
+
+    /// <summary>
+    /// For a vendor that revises recent per-person rows: the days this pull returned in full and fresh enough to be the complete,
+    /// current list. Per-person rows stored for these days that the pull no longer returns are removed (a cost first reported
+    /// with no person and later given to one would otherwise be counted twice). Null means the vendor did not say, so nothing is
+    /// ever removed and rows are only inserted or updated. A day with no rows can be in the set; that says it was empty.
+    /// </summary>
+    public IReadOnlyCollection<DateOnly>? CoveredDays { get; init; }
 }
