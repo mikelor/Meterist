@@ -37,10 +37,6 @@ public sealed class HttpClaudeAnalyticsCostRepository : IClaudeAnalyticsCostRepo
 
     private const string AnthropicVersion = "2023-06-01";
 
-    // "starting_at ... must be within last 365 days, no earlier than 2026-01-01T00:00:00Z".
-    private static readonly DateOnly EarliestAllowedDate = new(2026, 1, 1);
-    private const int MaxLookbackDays = 365;
-
     // A request spans at most 31 days, distinct from page-size pagination.
     private const int MaxWindowSpanDays = 31;
 
@@ -77,8 +73,8 @@ public sealed class HttpClaudeAnalyticsCostRepository : IClaudeAnalyticsCostRepo
     public async Task<ClaudeCostPull> QueryUserCostPullAsync(
         string analyticsApiKey, DateRange period, CancellationToken cancellationToken = default)
     {
-        var earliestByLookback = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(-MaxLookbackDays));
-        var earliestAllowed = earliestByLookback > EarliestAllowedDate ? earliestByLookback : EarliestAllowedDate;
+        // "starting_at ... must be within last 365 days, no earlier than 2026-01-01T00:00:00Z".
+        var earliestAllowed = ClaudeAnalyticsLookback.EarliestAllowedStart(DateTime.UtcNow);
 
         var effectiveStart = period.Start;
         if (effectiveStart < earliestAllowed)
@@ -136,7 +132,7 @@ public sealed class HttpClaudeAnalyticsCostRepository : IClaudeAnalyticsCostRepo
 
         return new ClaudeCostPull(
             rows, covered, DescribeCoverage(period, effectiveStart, covered.Count, oldestRefresh, incompleteWindows, unreliable.Count),
-            unreliable);
+            unreliable, effectiveStart);
     }
 
     // Days whose rows may be partial because a row in them could not be read: a row with no cost amount (its day is known) or
@@ -182,8 +178,10 @@ public sealed class HttpClaudeAnalyticsCostRepository : IClaudeAnalyticsCostRepo
         var requested = effectiveStart > period.End ? 0 : period.End.DayNumber - effectiveStart.DayNumber + 1;
         var leftAsStored = requested - coveredCount;
 
+        // The oldest refresh time among the 31-day windows, not "refreshed through": an old, settled window can keep an old time
+        // while the newest one was refreshed just now, and each window is judged on its own.
         var note = oldestRefresh is { } refreshed
-            ? $"Claude Enterprise report refreshed through {refreshed.UtcDateTime:yyyy-MM-dd HH:mm}Z; per-person rows replaced for {coveredCount} day(s)"
+            ? $"Claude Enterprise report: oldest window last refreshed {refreshed.UtcDateTime:yyyy-MM-dd HH:mm}Z; per-person rows replaced for {coveredCount} day(s)"
             : $"Claude Enterprise report gave no refresh time; per-person rows replaced for {coveredCount} day(s)";
 
         if (leftAsStored > 0)
@@ -199,7 +197,7 @@ public sealed class HttpClaudeAnalyticsCostRepository : IClaudeAnalyticsCostRepo
             note += $"; {unreliableCount} day(s) held back from per-person rows because a cost row could not be read";
         }
 
-        return [note];
+        return ClaudeAnalyticsLookback.DescribeSkippedDays(period, effectiveStart) is { } skipped ? [note, skipped] : [note];
     }
 
     private async Task<WindowOutcome> QueryWindowAsync(

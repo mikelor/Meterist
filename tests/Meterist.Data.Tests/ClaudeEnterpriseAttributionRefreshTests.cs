@@ -203,6 +203,27 @@ public sealed class ClaudeEnterpriseAttributionRefreshTests : IDisposable
     }
 
     [Fact]
+    public async Task ADayBeforeWhereThePullActuallyStarted_KeepsItsStoredTotalAndPerPersonRows_InsteadOfBecomingAZeroDay()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var nextDay = Day.AddDays(1);
+        var both = new DateRange(Day, nextDay);
+
+        // A real day, stored earlier while the API could still be asked about it.
+        await PullAsync([Row(Day, 5.00m, userId: "user-test-a")], new DateRange(Day, Day), AllDays(new DateRange(Day, Day)), ct: ct);
+
+        // Now the same run asks from that day, but the API only accepts the second day on: the first was never read.
+        await PullAsync([Row(nextDay, 1.00m, userId: "user-test-a")], both, [nextDay], effectiveStart: nextDay, ct: ct);
+
+        // The first day was not filled in as empty, so its total and its per-person row are as they were...
+        Assert.Equal(5.00m, await DailyUsageAsync("t1", Day, ct));
+        var kept = Assert.Single(await PerPersonAsync("t1", new DateRange(Day, Day), ct));
+        Assert.Equal(5.00m, kept.Amount);
+        // ... and the day the API was asked about is stored normally.
+        Assert.Equal(1.00m, await DailyUsageAsync("t1", nextDay, ct));
+    }
+
+    [Fact]
     public async Task ADryRun_ReportsTheRemovalAndChangesNothing()
     {
         var ct = TestContext.Current.CancellationToken;
@@ -224,12 +245,14 @@ public sealed class ClaudeEnterpriseAttributionRefreshTests : IDisposable
         string tenant = "t1",
         bool dryRun = false,
         IReadOnlyCollection<DateOnly>? unreliable = null,
+        DateOnly? effectiveStart = null,
         CancellationToken ct = default)
     {
         // A fresh context per run, like one CLI invocation.
         await using var context = NewContext();
         var extractor = new ClaudeEnterpriseSpendExtractor(
-            new FixedSecretStore(), new ScriptedCostRepository(rows, covered, unreliable), NullLogger<ClaudeEnterpriseSpendExtractor>.Instance);
+            new FixedSecretStore(), new ScriptedCostRepository(rows, covered, unreliable, effectiveStart),
+            NullLogger<ClaudeEnterpriseSpendExtractor>.Instance);
 
         var service = new SpendExtractionService(
             [extractor],
@@ -283,7 +306,8 @@ public sealed class ClaudeEnterpriseAttributionRefreshTests : IDisposable
     private sealed class ScriptedCostRepository(
         IReadOnlyList<IReadOnlyDictionary<string, object?>> rows,
         IReadOnlyCollection<DateOnly>? covered,
-        IReadOnlyCollection<DateOnly>? unreliable = null) : IClaudeAnalyticsCostReportRepository
+        IReadOnlyCollection<DateOnly>? unreliable = null,
+        DateOnly? effectiveStart = null) : IClaudeAnalyticsCostReportRepository
     {
         public Task<IReadOnlyList<IReadOnlyDictionary<string, object?>>> QueryUserCostRowsAsync(
             string analyticsApiKey, DateRange period, CancellationToken cancellationToken = default) =>
@@ -291,7 +315,7 @@ public sealed class ClaudeEnterpriseAttributionRefreshTests : IDisposable
 
         public Task<ClaudeCostPull> QueryUserCostPullAsync(
             string analyticsApiKey, DateRange period, CancellationToken cancellationToken = default) =>
-            Task.FromResult(new ClaudeCostPull(rows, covered, [], unreliable));
+            Task.FromResult(new ClaudeCostPull(rows, covered, [], unreliable, effectiveStart));
     }
 
     private sealed class FixedSecretStore : ISecretStore

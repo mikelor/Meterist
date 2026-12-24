@@ -17,11 +17,6 @@ public sealed class HttpClaudeAnalyticsCostReportRepository : IClaudeAnalyticsCo
 {
     private const string AnthropicVersion = "2023-06-01";
 
-    // "starting_at ... must be within last 365 days, no earlier than
-    // 2026-01-01T00:00:00Z" — both bounds enforced by the API itself.
-    private static readonly DateOnly EarliestAllowedDate = new(2026, 1, 1);
-    private const int MaxLookbackDays = 365;
-
     // "ending_at ... Max span: 31 days" — a hard cap on a single query's date
     // range, distinct from page-size pagination. A multi-month extraction
     // period requires stepping through multiple 31-day windows, each with
@@ -46,12 +41,32 @@ public sealed class HttpClaudeAnalyticsCostReportRepository : IClaudeAnalyticsCo
         _logger = logger;
     }
 
-    public async Task<IReadOnlyList<IReadOnlyDictionary<string, object?>>> QueryUserCostRowsAsync(
+    /// <summary>
+    /// The rows, plus where the pull really started. This report cannot say which days are complete, so no covered days are
+    /// reported and stored per-person rows are only ever inserted or updated; but it clamps the start like the newer client, and
+    /// the extractor must know so it does not fill the days before it in as empty.
+    /// </summary>
+    public async Task<ClaudeCostPull> QueryUserCostPullAsync(
         string analyticsApiKey, DateRange period, CancellationToken cancellationToken = default)
     {
-        var earliestByLookback = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(-MaxLookbackDays));
-        var earliestAllowed = earliestByLookback > EarliestAllowedDate ? earliestByLookback : EarliestAllowedDate;
+        // One reading of the clock, used both to query and to report where the pull started, so they cannot disagree.
+        var earliestAllowed = ClaudeAnalyticsLookback.EarliestAllowedStart(DateTime.UtcNow);
+        var effectiveStart = period.Start < earliestAllowed ? earliestAllowed : period.Start;
+        var rows = await QueryRowsAsync(analyticsApiKey, period, earliestAllowed, cancellationToken).ConfigureAwait(false);
 
+        return ClaudeAnalyticsLookback.DescribeSkippedDays(period, effectiveStart) is { } skipped
+            ? new ClaudeCostPull(rows, null, [skipped], null, effectiveStart)
+            : new ClaudeCostPull(rows, null, [], null, effectiveStart);
+    }
+
+    public Task<IReadOnlyList<IReadOnlyDictionary<string, object?>>> QueryUserCostRowsAsync(
+        string analyticsApiKey, DateRange period, CancellationToken cancellationToken = default) =>
+        // "starting_at ... must be within last 365 days, no earlier than 2026-01-01T00:00:00Z" — both bounds enforced by the API itself.
+        QueryRowsAsync(analyticsApiKey, period, ClaudeAnalyticsLookback.EarliestAllowedStart(DateTime.UtcNow), cancellationToken);
+
+    private async Task<IReadOnlyList<IReadOnlyDictionary<string, object?>>> QueryRowsAsync(
+        string analyticsApiKey, DateRange period, DateOnly earliestAllowed, CancellationToken cancellationToken)
+    {
         var effectiveStart = period.Start;
         if (effectiveStart < earliestAllowed)
         {

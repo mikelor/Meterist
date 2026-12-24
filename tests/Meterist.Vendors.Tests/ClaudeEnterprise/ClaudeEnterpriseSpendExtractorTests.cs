@@ -86,6 +86,64 @@ public class ClaudeEnterpriseSpendExtractorTests
     }
 
     [Fact]
+    public async Task ExtractAsync_DoesNotFillInDaysBeforeWhereThePullActuallyStarted()
+    {
+        var secretStore = new FakeSecretStore();
+        await secretStore.SetCredentialAsync(
+            "ecosync", VendorCatalog.ClaudeEnterprise.Id, "sk-ant-fake-analytics-key", TestContext.Current.CancellationToken);
+
+        // The API could not be asked about the first three days of the period (7 days, Jul 19-25), so they were never read.
+        var effectiveStart = Period.Start.AddDays(3);
+        var rowOnAskedDay = new Dictionary<string, object?>
+        {
+            [ClaudeAnalyticsCostRowFields.RecordDate] = effectiveStart.AddDays(1),
+            [ClaudeAnalyticsCostRowFields.AmountUsd] = 4.00m,
+        };
+        var repository = new FakeClaudeAnalyticsCostReportRepository([rowOnAskedDay]) { EffectiveStart = effectiveStart };
+
+        var extractor = new ClaudeEnterpriseSpendExtractor(
+            secretStore, repository, NullLogger<ClaudeEnterpriseSpendExtractor>.Instance);
+        var result = await extractor.ExtractAsync("ecosync", Period, TestContext.Current.CancellationToken);
+
+        // No key at all for the days before it, so they never reach the normalizer or the upsert: an empty day would be stored
+        // as $0 over a real total. Every day from the start on still has a key, so a quiet day still accrues its seat fee.
+        Assert.Equal(Period.EnumerateDays().Where(d => d >= effectiveStart), result.RecordsByDate.Keys.Order());
+        Assert.DoesNotContain(result.RecordsByDate.Keys, d => d < effectiveStart);
+        Assert.Equal(4, result.RecordsByDate.Count);
+        Assert.Equal(Period, result.Period);
+    }
+
+    [Fact]
+    public async Task ExtractAsync_APeriodEntirelyBeforeTheStart_FillsInNothing()
+    {
+        var secretStore = new FakeSecretStore();
+        await secretStore.SetCredentialAsync(
+            "ecosync", VendorCatalog.ClaudeEnterprise.Id, "sk-ant-fake-analytics-key", TestContext.Current.CancellationToken);
+        var repository = new FakeClaudeAnalyticsCostReportRepository { EffectiveStart = Period.End.AddDays(1) };
+
+        var extractor = new ClaudeEnterpriseSpendExtractor(
+            secretStore, repository, NullLogger<ClaudeEnterpriseSpendExtractor>.Instance);
+        var result = await extractor.ExtractAsync("ecosync", Period, TestContext.Current.CancellationToken);
+
+        Assert.Empty(result.RecordsByDate);
+    }
+
+    [Fact]
+    public async Task ExtractAsync_WhenThePullStartedAtThePeriodStart_FillsInEveryDay()
+    {
+        var secretStore = new FakeSecretStore();
+        await secretStore.SetCredentialAsync(
+            "ecosync", VendorCatalog.ClaudeEnterprise.Id, "sk-ant-fake-analytics-key", TestContext.Current.CancellationToken);
+        var repository = new FakeClaudeAnalyticsCostReportRepository { EffectiveStart = Period.Start };
+
+        var extractor = new ClaudeEnterpriseSpendExtractor(
+            secretStore, repository, NullLogger<ClaudeEnterpriseSpendExtractor>.Instance);
+        var result = await extractor.ExtractAsync("ecosync", Period, TestContext.Current.CancellationToken);
+
+        Assert.Equal(7, result.RecordsByDate.Count);
+    }
+
+    [Fact]
     public async Task ExtractAsync_FromASourceThatCannotSayWhatIsComplete_ReportsNoCoveredDays()
     {
         var secretStore = new FakeSecretStore();

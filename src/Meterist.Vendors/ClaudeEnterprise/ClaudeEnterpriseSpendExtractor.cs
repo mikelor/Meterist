@@ -67,8 +67,14 @@ public sealed class ClaudeEnterpriseSpendExtractor : IVendorSpendExtractor
         // A day with zero usage-credit activity returns no rows at all from the
         // Analytics API — without this, that day would never reach the
         // normalizer, silently dropping its SeatFee too (seats accrue daily
-        // regardless of usage). Every day in the requested period needs a key.
-        foreach (var date in period.EnumerateDays())
+        // regardless of usage). Every day the API was asked about needs a key.
+        //
+        // Not the days before the pull's effective start: the API accepts nothing earlier than 2026-01-01 or 365 days
+        // back, so those days were never read. Filling them in as empty would store a $0 day (and a seat fee) over a real
+        // stored total, which is how a --from before the limit used to erase history. They get no key at all, so they never
+        // reach the upsert (the same rule as ChatGPT's retention clamp).
+        var firstDayAsked = pull.EffectiveStart ?? period.Start;
+        foreach (var date in period.EnumerateDays().Where(d => d >= firstDayAsked))
         {
             recordsByDate.TryAdd(date, Array.Empty<IReadOnlyDictionary<string, object?>>());
         }

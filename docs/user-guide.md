@@ -813,13 +813,21 @@ with no person is later given one, and November and December 2026 were restated.
 for each day the report is known to be complete and fresh for, `extract` makes the
 stored per-user rows match the report, and the result line says what it removed, for
 example `per-user rows: 3 inserted, 2 removed, 340 unchanged`, followed by a note such
-as `report refreshed through 2026-12-23 04:10Z; per-user rows replaced for 175 day(s), 1
-day(s) left as stored`. The newest day or two are left as stored until the report has
+as `Claude Enterprise report: oldest window last refreshed 2026-12-23 04:10Z; per-person
+rows replaced for 175 day(s), 1 day(s) left as stored`. (That time is the oldest of the
+report's 31-day windows, so an old, settled month can show an old date while the newest
+window is current.) The newest day or two are left as stored until the report has
 been refreshed past them, and are settled by the next daily run. Run `extract --dry-run`
 first to see what would be removed. The daily totals needed no change: the scheduled run
 already pulls everything from the start date again. An earlier client report for those
 months may show less than a new one; generating the new report with `--compare-to`
 (see the client report section) lists the increase.
+
+**A `--from` before the API's limit.** Anthropic accepts nothing earlier than 2026-01-01
+or 365 days ago, whichever is later (that moves on 2027-01-02). Days of an `extract`
+period before that are not pulled, and the run says how many and that what is stored for
+them was left unchanged. They are not stored as empty days: an earlier version did that,
+and a `--from` before the limit overwrote real daily totals with $0.
 
 **Filling in history without calling the API.** To build per-user rows for days you
 already extracted, run:
