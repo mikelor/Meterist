@@ -153,18 +153,44 @@ public class ScheduledRunResultTests
     }
 
     [Fact]
-    public void BothScriptsReadExtractionsExitCodeThroughTheOneFunction_AndPassHeldBackDaysOn()
+    public void TheWrapperReadsExtractionsExitCodeThroughTheOneFunction_AndPassesHeldBackDaysOn()
     {
-        // The scripts cannot run here without extracting for real, so pin the wiring by text; the logic itself is tested above.
+        // The wrapper cannot run here without extracting for real, so pin its wiring by text; the logic itself is tested above.
         var wrapper = File.ReadAllText(FindScript("RunScheduledExtraction.ps1"));
         Assert.Contains("Get-ExtractionOutcome -Code $LASTEXITCODE", wrapper);
         Assert.Contains("$heldBackDays = $extract.HeldBack", wrapper);
         Assert.Contains("-HeldBackDays $heldBackDays", wrapper);
+    }
 
-        var all = File.ReadAllText(FindScript("ExtractAllThroughToday.ps1"));
-        Assert.Contains("Get-ExtractionOutcome -Code $code", all);
-        Assert.Contains("if ($anyFailed) { $exitCode += 1 }", all);
-        Assert.Contains("if ($anyHeldBack) { $exitCode += 2 }", all);
+    // ExtractAllThroughToday.ps1 is run for real, with `dotnet` replaced by a function that returns the next code in a list, one
+    // per tenant: nothing is extracted and no database is touched. This is the script's own folding of its tenants, including an
+    // unexpected code (not 0 to 3) which must be a failure, exit 1, and never read as held-back days.
+    [Theory]
+    [InlineData("0", 0)]
+    [InlineData("1", 1)]
+    [InlineData("2", 2)]
+    [InlineData("3", 3)]
+    [InlineData("4", 1)]
+    [InlineData("5", 1)]
+    [InlineData("134", 1)]
+    [InlineData("-532462766", 1)]
+    [InlineData("0,0", 0)]
+    [InlineData("2,0", 2)]
+    [InlineData("2,1", 3)]
+    [InlineData("0,134", 1)]
+    [InlineData("2,134", 3)]
+    [InlineData("3,2", 3)]
+    public void ExtractAllThroughToday_ExitsWithTheFoldOfItsTenantsCodes_AndAnUnexpectedCodeIsAFailure(string tenantCodes, int expectedExit)
+    {
+        var script = FindScript("ExtractAllThroughToday.ps1");
+        var count = tenantCodes.Split(',').Length;
+        var tenants = string.Join(",", Enumerable.Range(1, count).Select(i => $"'t{i}'"));
+        var command =
+            $"$global:codes = @({tenantCodes}); $global:next = 0; "
+            + "function dotnet { $global:LASTEXITCODE = $global:codes[$global:next]; $global:next++ }; "
+            + $"& '{script}' -Tenants {tenants} *> $null; Write-Output $LASTEXITCODE";
+
+        Assert.Equal(expectedExit, int.Parse(RunPwsh(command)));
     }
 
     [Fact]

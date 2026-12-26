@@ -58,6 +58,7 @@ foreach ($tenant in $Tenants) {
     if ($outcome.HeldBack) {
         Write-Host "Extraction held back days for $tenant (exit code $code): see the HELD BACK line above." -ForegroundColor Yellow
     }
+    # An unexpected code is a failure: Get-ExtractionOutcome reports Failed for it (and never HeldBack), so it lands here.
     if ($outcome.Failed) { $anyFailed = $true }
     if ($outcome.HeldBack) { $anyHeldBack = $true }
 }
