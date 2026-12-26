@@ -1000,10 +1000,13 @@ not adopted.
     Cloud Trace directly instead, with no change to the client's project; see
     "User-activity log and Cloud Trace" below. The sink is kept only as an optional fallback for history
     older than the 30-day retention (issue #132).
-  - `analytics:exportMetrics` (v1alpha) writes the last 30 days of aggregate
-    adoption and seat metrics to a BigQuery table; quota is 5 calls per day
-    per project and each export covers a rolling 30 days, so it must be called
-    daily and accumulated, the same hazard as `COSTS`.
+  - `analytics:exportMetrics` (v1alpha) writes aggregate adoption and seat
+    metrics to a BigQuery table; quota is 5 calls per day per project. Without
+    a start date an export covers the last 30 days, which would mean calling it
+    daily and accumulating, the same hazard as `COSTS`. **Qualified 2026-12-25:**
+    the REST reference also takes an optional `startDate` of up to 180 days back,
+    which may remove that hazard. Untested; see "Gemini analytics: the console
+    CSV and the Classic metrics export" below.
   - `userStores.userLicenses.list` (GA v1) enumerates per-user licence records
     filterable by `licenseAssignmentState` (`ASSIGNED`, `NO_LICENSE`,
     `NO_LICENSE_ATTEMPTED_LOGIN`); joined to the activity table it yields
@@ -1266,6 +1269,105 @@ Sources: Google's [observability settings](https://docs.cloud.google.com/gemini/
 [ObservabilityConfig reference](https://docs.cloud.google.com/gemini/enterprise/docs/reference/rest/v1alpha/ObservabilityConfig),
 [usage audit logs](https://docs.cloud.google.com/gemini/enterprise/docs/set-up-usage-audit-logs) and
 [workforce identity audit log examples](https://docs.cloud.google.com/iam/docs/audit-logging/examples-workforce-identity).
+
+#### Gemini analytics: the console CSV and the Classic metrics export (researched 2026-12-25, issue #38)
+
+Two ways to get adoption and activity numbers (not spend) out of Gemini Enterprise. Everything here is read from Google's
+documentation on 2026-12-25. **No call was made and no file was downloaded**, so none of it is confirmed against a tenant yet.
+Neither source is billed spend. Keep three streams apart: the Cloud Billing export for money, these analytics numbers for
+adoption and aggregate activity, and the audit log and trace data for individual turns. Never turn tokens into dollars, and
+never share an organization's bill among its users and call that reported cost.
+
+**1. The console CSV download (the new Gemini Enterprise administration experience).**
+- **Where:** the Analytics page of the admin console has a "Download CSV" action on its *Adoption* tab and on its
+  *User-level agent usage* tab. The page documents the dashboard columns; it does not say the file has all of them.
+- **Windows:** the last 7, 28 (the default) or 90 complete UTC days. A window ends at the most recent UTC midnight, so today's
+  partial day is never in it.
+- **Files:** `gemini_analytics_adoption_last_7_days.csv` and `gemini_analytics_user_usage_last_7_days.csv`, with
+  `last_28_days` and `last_90_days` for the other windows.
+- **Tokens:** the user-level tab has one "token consumption" column, the total LLM tokens consumed by that user's tasks in the
+  window. It is one number per user: no model, input/output or cache split is documented.
+- **No header contract.** The page gives no CSV column list, so any parser would be written against a real file.
+- **Limits stated on the page:** the user table holds up to 1,000 users seen in telemetry plus up to 150 non-deleted
+  directory users (guests excluded); the agent table up to 500 telemetry agents plus 50 recently updated organization agents.
+  Default log retention is 30 days, so 28-day comparisons and the 90-day window can be incomplete unless retention is
+  extended. A dash means zero **or** unavailable (the page does not separate them), and also appears when a filter matches nothing.
+- **No programmatic route is documented.** The page mentions no API, scheduled export or BigQuery export (it does not say
+  none exists). As documented, this is a manual download.
+
+**2. The Classic export (`analytics:exportMetrics`).**
+- **Request:** `POST /v1alpha/projects/{project}/locations/{location}/collections/{collection}/engines/{engine}/analytics:exportMetrics`
+  (the reference lists the `global` and `us` hosts). Body: `outputConfig.bigqueryDestination` (required, with `datasetId` and
+  `tableId`) and `startDate` (optional: the earliest date, inclusive, read as UTC).
+- **Range:** `startDate` cannot be in the future or more than 180 days back (otherwise `INVALID_ARGUMENT`); the reference
+  calls 180 days the source data retention window. Left out, it defaults to 30 days before the current UTC date.
+- **Asynchronous:** the call returns a long-running operation, checked with `engines.operations.get` until it is done.
+- **Permissions:** the Classic guide asks for the Discovery Engine Viewer role plus permission to create the BigQuery dataset
+  and table; the OAuth scope can be `cloud-platform`.
+- **Quota:** 5 calls a day per project and 25 a day per organization (Classic guide).
+- **Append or replace:** not stated. The guide says to use a new table to keep earlier exports.
+- **Refresh:** the Classic guide says the metrics refresh about every six hours.
+- **Output schema: not described.** The guide's metric definitions are aggregates (total users, DAU, WAU, MAU, 7- and 28-day
+  retention, answer and action counts, search and answer success rates, sessions) plus a "User Level" group (user id, total
+  messages, messages to Google-made and to the organization's own agents) that is allowlist-only. Whether the export holds any
+  per-user rows is not said. These are message counts, not the token and task totals of the new console.
+- **How supported it is:** documented, with a REST reference and a worked example, but the guide reads as a one-time manual
+  procedure and says nothing about scheduled use, and the reference is `v1alpha`.
+
+**Not known (all of it to be tested):**
+1. Which administration experience each tenant is on, and whether the CSV exists there. The pages do not say how the new
+   console and the Classic app relate, whether the Classic export covers the same data as the console CSV, or whether the
+   Discovery Engine project credentials Meterist already uses for the roster reach the new Analytics page.
+2. The CSV header, row types, number and date formats, encoding, and whether chart data is exported.
+3. Whether `startDate` really returns every metric for up to 180 days or only some, and how that squares with the 30-day
+   logging retention stated for the new console (the two pages do not reconcile them).
+4. Whether the Classic output carries per-user fields, and whether a second export into the same table appends or replaces.
+5. A stable join key from a user or an agent to Cloud Billing: none is documented.
+
+**What it changes.** Issue #38 and the bullet above assumed an export covers only a rolling 30 days, so it would have to run
+daily and accumulate. If `startDate` returns 180 days of real metrics, that hazard shrinks a lot and a much less frequent
+run, or a one-off backfill, could be enough. That is the first thing to test.
+
+**How it would fit Meterist (proposed, nothing built).**
+- **Window snapshots, not day rows.** `ActivitySummaryRecord` and `UserActivityRecord` are day-grained, so a 7-, 28- or 90-day
+  total is never stored as one day, and overlapping windows are never summed. Reuse those models only for metrics an export
+  turns out to give per day (a Classic export might). Keep null apart from zero, and keep each vendor's own meaning of active
+  user, task, message and session: they are not the same across vendors.
+- **Snapshot metadata and integrity.** Record the source edition, report type, window start and end, product surface, any user
+  filter, a file hash, row counts, the parser version and the import time. Importing the same file twice must add nothing; a
+  filtered export must never replace an unfiltered organization total; a malformed or truncated file must fail and leave earlier
+  data alone; a window that may be incomplete because of retention is marked, not read as zero use.
+- **The Classic export is a write.** It is a POST that creates a table in the client's BigQuery project, so it falls under the
+  rule that Meterist only reads from Google and changes nothing in a client's project. The roster client is wrapped in
+  `GetOnlyHandler`, which refuses anything but a GET; that guard stays, and any export call would use a separate, narrowly
+  scoped client. A first test needs an explicit go-ahead, a test tenant, an isolated dataset and a new table for each export,
+  and the person who owns the project, not Meterist, grants the permissions.
+- **Privacy.** The user-level file holds names and emails. Real files stay in restricted local storage outside Git, fixtures
+  use synthetic identities, and nothing permanent is keyed by an email alone.
+- **Reports it could feed:** seat use (active licensed people over assigned seats, same scope and period; possible unused seats
+  flagged for review, never for removal), like-for-like adoption trends, agent activity, and cost per successful task only
+  where the definitions line up.
+
+**First-acquisition checklist.**
+1. Confirm the edition and that the admin can open the Analytics page.
+2. Download both reports for a 7-day, all-surfaces, unfiltered window and note the filters and totals on screen. Repeat for one
+   surface and for one selected test user, then a 28-day file, and look at what the 90-day file covers.
+3. Inspect the headers, row types, dates, ids, number formats, encoding, missing values and whether chart rows are exported.
+   Build sanitized fixtures before writing any parser; accept added columns, reject missing required ones.
+4. For `exportMetrics`: one export into an isolated dataset with a `startDate` of about 29, 90 and 179 days back (one table
+   each). Compare the dates and columns returned with the console, look for per-user rows, and check one repeat into an
+   existing table to see whether it appends.
+
+**Questions for Google (open).** Does the CSV apply to an app on Entra workforce federation, or only to the new administration
+experience? Is there a supported service-account route (an API, a scheduled export or a BigQuery view)? Which fields, ids,
+units and granularity are in the file, and are the row caps applied before or after a filter? Can the underlying analytics
+retention be extended, and what are the refresh delay and the correction policy? Do the tokens cover the underlying model
+and tool calls and partner models? Is there a documented per-user or per-agent billing dimension? Does `startDate` return every
+metric for the full 180 days?
+
+Sources: Google's [view analytics and export CSV](https://docs.cloud.google.com/gemini-enterprise/client/enterprise/admin/view-analytics)
+(new console), [Classic view analytics and export](https://docs.cloud.google.com/gemini/enterprise/docs/view-analytics) and the
+[`exportMetrics` REST reference](https://docs.cloud.google.com/gemini/enterprise/docs/reference/rest/v1alpha/projects.locations.collections.engines.analytics/exportMetrics).
 
 ---
 

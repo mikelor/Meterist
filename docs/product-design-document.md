@@ -177,6 +177,10 @@ identified, so there is nothing to allocate). Per-user Gemini dollars will alway
 The log-sink spike (#36) is replaced by a docs close-out: Meterist will read the Cloud Logging user-activity log and
 Cloud Trace directly with the tenant's service account, with no change to the client's project (the sink stays only as an
 optional fallback, #132).
+Adoption metrics (#38): Google's pages (read 2026-12-25) show `analytics:exportMetrics` taking a `startDate` of up to 180 days
+back, which may remove the need to run it daily; this is untested, and the export writes a table in the client's project, so a
+first test needs the user's go-ahead. The new admin console's CSV download has no documented API or column list. See
+`docs/vendor-integration-reference.md`, "Gemini analytics: the console CSV and the Classic metrics export".
 
 **Model-selection evaluation (epic #120).** A separate, non-billing capability: for each Gemini Enterprise assistant
 turn, store the prompt, the model or models that actually ran (including when Auto picks), the tokens each call used and
