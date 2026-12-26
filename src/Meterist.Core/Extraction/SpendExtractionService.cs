@@ -107,9 +107,16 @@ public sealed class SpendExtractionService
             "[{Vendor}] Starting {Mode} for tenant '{TenantId}', {PeriodStart} to {PeriodEnd}.",
             displayName, dryRun ? "dry-run extraction" : "extraction", tenantId, period.Start, period.End);
 
+        // Known as soon as the extractor returns, and kept outside the try on purpose: a later step (the raw write, the
+        // daily write, the read-back, a per-user write) can still fail, and a failed result must say which days were held
+        // back all the same, because nothing was written for them and the exit code and the HELD BACK line depend on it.
+        // Null until extraction has returned, so a vendor that failed before that reports none.
+        IReadOnlyCollection<DateOnly>? heldBackDays = null;
+
         try
         {
             var rawData = await extractor.ExtractAsync(tenantId, period, cancellationToken).ConfigureAwait(false);
+            heldBackDays = rawData.HeldBackDays.Count > 0 ? rawData.HeldBackDays.Order().ToList() : null;
 
             // Raw persisted first so it survives even if normalization throws.
             // A dry run writes nothing, raw data included.
@@ -131,7 +138,8 @@ public sealed class SpendExtractionService
                     "[{Vendor}] Extraction succeeded but no normalizer is registered for this vendor.", displayName);
                 return new VendorExtractionResult(
                     extractor.VendorId, displayName, VendorExtractionStatus.Failed, 0,
-                    "Extractor succeeded but no normalizer is registered for this vendor.");
+                    "Extractor succeeded but no normalizer is registered for this vendor.",
+                    HeldBackDays: heldBackDays);
             }
 
             var applicableRates = await _vendorRateConfigRepository
@@ -210,19 +218,22 @@ public sealed class SpendExtractionService
 
             return new VendorExtractionResult(
                 extractor.VendorId, displayName, VendorExtractionStatus.Succeeded, records.Count,
-                detail, changes, userUsage, breakdown, activity, userActivity);
+                detail, changes, userUsage, breakdown, activity, userActivity,
+                HeldBackDays: heldBackDays);
         }
         catch (NotImplementedException ex)
         {
             _logger.LogDebug("[{Vendor}] Not implemented: {Message}", displayName, ex.Message);
             return new VendorExtractionResult(
-                extractor.VendorId, displayName, VendorExtractionStatus.NotImplemented, 0, ex.Message);
+                extractor.VendorId, displayName, VendorExtractionStatus.NotImplemented, 0, ex.Message,
+                HeldBackDays: heldBackDays);
         }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "[{Vendor}] Extraction failed for tenant '{TenantId}'.", displayName, tenantId);
             return new VendorExtractionResult(
-                extractor.VendorId, displayName, VendorExtractionStatus.Failed, 0, ex.Message);
+                extractor.VendorId, displayName, VendorExtractionStatus.Failed, 0, ex.Message,
+                HeldBackDays: heldBackDays);
         }
     }
 

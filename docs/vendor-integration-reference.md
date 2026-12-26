@@ -117,19 +117,34 @@ not adopted.
       `data_refreshed_at` is null, so freshness cannot be shown), a window where a
       page had no `data` list or rows but no usable refresh time, and any day before
       the earliest the API accepts.
-    - **Held back entirely (`RawVendorSpendData.UnreliableDays`).** A row that cannot
-      be read would leave its day's per-person sum short, and writing that would
-      overwrite a good stored figure with less, so **no per-person row is written
-      for the day, replaced or updated**, and what is stored stays as it was. This is
-      a day with a row whose cost amount is missing (the client still returns it as a
-      zero-dollar row, so the daily total behaves exactly as before), or, for a row
-      whose `starting_at` cannot be read (so its day is unknown, and which is still
-      left out as before), every day in that 31-day window. The normalizer warns with
-      a count, never a person, and the run note says how many days were held back.
-    - The run output carries one note, for example `report refreshed through
-      2026-12-23 04:10Z; per-person rows replaced for 175 day(s), 1 day(s) left as
-      stored`, and the per-user count gains `removed`. A newest day catches up on
-      the next daily run, once a later refresh covers it.
+    - **Unknown days are left out entirely (`ClaudeCostPull.UnreliableDays`).** A row
+      that cannot be read would leave its day short, and Claude's daily records are
+      overwritten on every pull (`RequiresMonotonicUsage` is false), so storing the
+      day would replace a real figure with less. The extractor therefore drops these
+      days from the pull altogether, rows and the empty-day gap-fill alike: **nothing
+      is written for them** (no raw rows, daily total, seat fee or per-person rows)
+      and what is stored stays as it was until a clean pull reads them. They are a
+      day with a row whose cost amount is missing (the client returns it as a
+      zero-dollar row, which the extractor then discards), or, for a row whose
+      `starting_at` cannot be read (so its day is unknown, and which is still left out
+      of the rows as before), every day in that 31-day window. A day that was never
+      stored stays absent, so `audit coverage` flags a missing seat day until a clean
+      pull. It is reported loudly, not left to read as a clean run: a count-only warning
+      in the log, a note in the Detail column, a yellow `HELD BACK` line with the dates
+      from `extract`, exit code `2` from `extract` and `16` (a `WARNING`) from the
+      scheduled run. (Both real tenants' 175-day dry runs on 2026-12-23 held back none:
+      no returned row was missing its amount.) The options weighed (count it as $0, fail
+      loudly, hold it back, keep the higher figure, mark it provisional), why this one
+      was chosen and what would make us revisit it are in `docs/architecture.md`
+      section 5.5.
+    - The run output carries one note, for example `Claude Enterprise report: oldest
+      window last refreshed 2026-12-23 04:10Z; per-person rows replaced for 175
+      day(s), 1 day(s) left as stored`, and the per-user count gains `removed`. The
+      time is the **oldest** refresh among the 31-day windows, not "refreshed
+      through": a settled July window can keep an October time (both tenants showed
+      2026-10-19 on 2026-12-23) while the newest window was refreshed just now, and
+      each window is judged on its own. A newest day catches up on the next daily
+      run, once a later refresh covers it.
     - The legacy `user_cost_report` source cannot say what is complete (it leaves
       rows with no user out altogether), so it keeps the plain upsert. Claude API
       Platform is unchanged: it groups by the same actor but the notice names the
@@ -181,7 +196,15 @@ not adopted.
   timestamp (`"2026-07-20T05:30:00Z"`) to prove it.
 - **Date range limits:** `starting_at` "must be within last 365 days, no
   earlier than 2026-01-01T00:00:00Z" — clamped with a warning, mirroring
-  ChatGPT's 30-day retention clamp.
+  ChatGPT's 30-day retention clamp. One rule for both cost clients
+  (`ClaudeAnalyticsLookback.EarliestAllowedStart`: the later of 2026-01-01 and 365
+  days ago, so it starts moving on 2027-01-02). Each pull reports its
+  `EffectiveStart`, and the extractor fills in an empty day only from there on:
+  days before it were never read, and filling them in as empty used to store a $0
+  day (and a seat fee) over a real stored total, the same loss as ChatGPT's
+  retention item. Those days get no key at all, so they never reach the upsert, and
+  the run output says how many were skipped and that what is stored was left
+  unchanged. A requested period entirely before the limit stores nothing.
 - **Overage semantics — no code branch needed, confirmed by the real docs:**
   "The cost and usage endpoints apply to usage-based Enterprise plans; for
   seat-based Enterprise plans, they reflect usage credits only." There is

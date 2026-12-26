@@ -14,13 +14,21 @@ namespace Meterist.Vendors.ClaudeEnterprise;
 /// <param name="Notes">Plain-language notes for the run output. They name no person.</param>
 /// <param name="UnreliableDays">
 /// Days whose rows may be short because a row in them could not be read (a missing cost amount, or a row whose day could not be
-/// read, which taints its whole window). Per-person rows are not written for them at all. Null or empty for most pulls.
+/// read, which taints its whole window). These days are unknown, not empty: the extractor leaves them out entirely, rows and
+/// gap-fill alike, so nothing is written for them (raw rows, daily total, seat fee or per-person rows) and what is stored stays
+/// as it was. Null or empty for most pulls.
+/// </param>
+/// <param name="EffectiveStart">
+/// The first day the pull actually asked the API about. Days of the requested period before it were beyond what the API accepts
+/// (2026-01-01, or 365 days back) and were not read, so nothing is known about them and they must not be filled in as empty.
+/// Null means the whole requested period was asked about.
 /// </param>
 public sealed record ClaudeCostPull(
     IReadOnlyList<IReadOnlyDictionary<string, object?>> Rows,
     IReadOnlyCollection<DateOnly>? CoveredDays,
     IReadOnlyList<string> Notes,
-    IReadOnlyCollection<DateOnly>? UnreliableDays = null);
+    IReadOnlyCollection<DateOnly>? UnreliableDays = null,
+    DateOnly? EffectiveStart = null);
 
 /// <summary>
 /// Seam between ClaudeEnterpriseSpendExtractor and the Claude Enterprise

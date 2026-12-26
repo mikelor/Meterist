@@ -29,10 +29,17 @@ public sealed record VendorExtractionResult(
     UserUsageUpsertResult? UserUsage = null,
     BreakdownReplaceResult? Breakdown = null,
     ActivitySummaryUpsertResult? ActivitySummaries = null,
-    UserActivityReplaceResult? UserActivity = null);
+    UserActivityReplaceResult? UserActivity = null,
+    IReadOnlyCollection<DateOnly>? HeldBackDays = null);
 
 public static class DailySpendChangeExtensions
 {
+    /// <summary>
+    /// True when the vendor left days out of the pull because a row in them could not be read. The run succeeded, but those days
+    /// were not updated, which a clean "Succeeded" must not be allowed to hide.
+    /// </summary>
+    public static bool HasHeldBackDays(this VendorExtractionResult result) => result.HeldBackDays is { Count: > 0 };
+
     /// <summary>One-line account of a breakdown replace, e.g. "3 inserted, 40 unchanged, 1 removed". Zero counts are left out.</summary>
     public static string Summarize(this BreakdownReplaceResult result)
     {

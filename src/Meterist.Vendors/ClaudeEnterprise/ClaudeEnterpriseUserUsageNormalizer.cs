@@ -51,19 +51,9 @@ public sealed class ClaudeEnterpriseUserUsageNormalizer : IVendorUserUsageNormal
 
         var records = new List<UserDailyUsageRecord>();
         var unrecognizedTypes = new SortedDictionary<string, int>(StringComparer.Ordinal);
-        var unreliable = rawData.UnreliableDays.ToHashSet();
-        var heldBack = 0;
 
         foreach (var (date, rows) in rawData.RecordsByDate.OrderBy(kvp => kvp.Key))
         {
-            // A day with a cost row that could not be read would come out short, and storing it would overwrite a good
-            // stored figure with less. Nothing is written for it; the daily total is unaffected.
-            if (unreliable.Contains(date))
-            {
-                heldBack++;
-                continue;
-            }
-
             var actorRows = rows
                 .Where(r => r.ContainsKey(ClaudeAnalyticsCostRowFields.AmountUsd))
                 .GroupBy(r => UserIdOf(r), StringComparer.Ordinal);
@@ -102,14 +92,6 @@ public sealed class ClaudeEnterpriseUserUsageNormalizer : IVendorUserUsageNormal
                     Attribution = attribution,
                 });
             }
-        }
-
-        if (heldBack > 0)
-        {
-            _logger.LogWarning(
-                "Claude Enterprise tenant '{TenantId}': {Count} day(s) had a cost row that could not be read, so no per-person "
-                + "rows were written for them and what is stored for them was left as it was.",
-                rawData.TenantId, heldBack);
         }
 
         if (unrecognizedTypes.Count > 0)

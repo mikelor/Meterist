@@ -43,9 +43,10 @@ public sealed class RawVendorSpendData
     public IReadOnlyCollection<DateOnly>? CoveredDays { get; init; }
 
     /// <summary>
-    /// Days whose rows may be short because a row in them could not be read. Per-person rows are not written for these days at
-    /// all, neither replaced nor updated, since a partial day would overwrite a good stored one with less. The daily total is
-    /// unaffected by this. Empty for most pulls.
+    /// Days the vendor's response could not be trusted for because a row in them could not be read (see
+    /// docs/architecture.md section 5.5). They are not in <see cref="RecordsByDate"/> at all: nothing is written for them and what
+    /// is stored stays as it was. This is the report of that, so the run can say so loudly (a warning, an exit code, a scheduled-run
+    /// code) instead of looking like a clean success. Empty for most pulls.
     /// </summary>
-    public IReadOnlyCollection<DateOnly> UnreliableDays { get; init; } = [];
+    public IReadOnlyCollection<DateOnly> HeldBackDays { get; init; } = [];
 }

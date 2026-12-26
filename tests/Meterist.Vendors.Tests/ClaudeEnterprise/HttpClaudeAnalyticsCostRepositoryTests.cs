@@ -141,10 +141,14 @@ public class HttpClaudeAnalyticsCostRepositoryTests
         using var server = WireMockServer.Start();
         Respond(server, """{ "data": [], "has_more": false, "next_page": null }""");
 
-        await CreateRepository(server).QueryUserCostRowsAsync(
-            Key, new DateRange(new DateOnly(2025, 12, 20), new DateOnly(2026, 1, 3)), TestContext.Current.CancellationToken);
+        // The earliest day the API accepts moves with the clock (the later of 2026-01-01 and 365 days ago), so a fixed date here
+        // would start failing in January 2027. The rule itself is pinned with a fixed clock in ClaudeAnalyticsLookbackTests.
+        var earliest = ClaudeAnalyticsLookback.EarliestAllowedStart(DateTime.UtcNow);
 
-        Assert.Contains("starting_at=2026-01-01T00%3A00%3A00Z", server.LogEntries.First().RequestMessage!.Url!);
+        await CreateRepository(server).QueryUserCostRowsAsync(
+            Key, new DateRange(earliest.AddDays(-12), earliest.AddDays(2)), TestContext.Current.CancellationToken);
+
+        Assert.Contains($"starting_at={earliest:yyyy-MM-dd}T00%3A00%3A00Z", server.LogEntries.First().RequestMessage!.Url!);
     }
 
     [Theory]
@@ -365,14 +369,10 @@ public class HttpClaudeAnalyticsCostRepositoryTests
     }
 
     [Fact]
-    public async Task Pull_ClampedDaysAreNeverCovered()
+    public async Task Pull_ClampedDaysAreNeverCovered_AndThePullSaysWhereItReallyStarted()
     {
-        // The earliest day the API accepts is the later of 2026-01-01 and 365 days ago, so the period is built from the clock.
-        var earliest = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(-365));
-        if (earliest < new DateOnly(2026, 1, 1))
-        {
-            earliest = new DateOnly(2026, 1, 1);
-        }
+        // The earliest day the API accepts moves with the clock, so the period is built from the same rule the client uses.
+        var earliest = ClaudeAnalyticsLookback.EarliestAllowedStart(DateTime.UtcNow);
 
         var period = new DateRange(earliest.AddDays(-2), earliest.AddDays(1));
         using var server = WireMockServer.Start();
@@ -385,6 +385,35 @@ public class HttpClaudeAnalyticsCostRepositoryTests
         var covered = Assert.IsAssignableFrom<IReadOnlyCollection<DateOnly>>(pull.CoveredDays);
         Assert.NotEmpty(covered);
         Assert.DoesNotContain(covered, day => day < earliest);
+
+        // And the extractor is told, so it does not fill those two days in as empty. The run output says so too.
+        Assert.Equal(earliest, pull.EffectiveStart);
+        Assert.Contains(pull.Notes, n => n.Contains("2 day(s) from") && n.Contains("before the earliest day the API accepts"));
+    }
+
+    [Fact]
+    public async Task Pull_WithoutAClamp_StartsAtThePeriodStart_AndHasNoSkippedDaysNote()
+    {
+        using var server = WireMockServer.Start();
+        Respond(server, Body("2026-07-23T00:00:00Z", Row("2026-07-20", "100")));
+
+        var pull = await CreateRepository(server).QueryUserCostPullAsync(Key, ThreeDays, TestContext.Current.CancellationToken);
+
+        Assert.Equal(ThreeDays.Start, pull.EffectiveStart);
+        Assert.DoesNotContain(pull.Notes, n => n.Contains("before the earliest day the API accepts"));
+    }
+
+    [Fact]
+    public async Task Pull_TheNoteSaysTheOldestWindowWasRefreshed_NotThatTheReportWasRefreshedThrough()
+    {
+        using var server = WireMockServer.Start();
+        Respond(server, Body("2026-07-23T04:10:00Z", Row("2026-07-20", "100")));
+
+        var pull = await CreateRepository(server).QueryUserCostPullAsync(Key, ThreeDays, TestContext.Current.CancellationToken);
+
+        var note = Assert.Single(pull.Notes);
+        Assert.Contains("oldest window last refreshed 2026-07-23 04:10Z", note);
+        Assert.DoesNotContain("refreshed through", note);
     }
 
     [Fact]

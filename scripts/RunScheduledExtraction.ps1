@@ -10,10 +10,12 @@
     (a second run on the same day appends). Exits 0 only if every extraction
     succeeded, the coverage check found no gaps AND every roster and spend-limit
     snapshot was taken, so Task Scheduler's "Last Run Result" is a real pass/fail.
-    The code is a sum of independent failures: 1 = extraction failure, 2 = coverage
+    The code is a sum of independent causes: 1 = extraction failure, 2 = coverage
     gap, 4 = roster snapshot failure, 8 = spend-limit snapshot failure (so 3 =
     extraction and coverage, 5 = extraction and roster, 12 = roster and spend limits,
-    15 = all four).
+    15 = all four), and 16 = days held back: nothing failed, but a vendor left days
+    out because a cost row could not be read, so they were not updated (a warning;
+    17 = that plus an extraction failure).
 
     The roster and spend-limit snapshots run after extraction whether or not
     extraction failed: they are independent of it, and the vendors keep no history
@@ -80,7 +82,10 @@ try {
     }
 
     & (Join-Path $PSScriptRoot "ExtractAllThroughToday.ps1") -From $From -To $to -Tenants $Tenants
-    $extractFailed = $LASTEXITCODE -ne 0
+    # Its code is a sum: 1 = a vendor failed, 2 = days were held back (a warning, not a failure). An unknown code is a failure.
+    $extract = Get-ExtractionOutcome -Code $LASTEXITCODE
+    $extractFailed = $extract.Failed
+    $heldBackDays = $extract.HeldBack
 
     Write-Host "`n=== Coverage check ===" -ForegroundColor Cyan
     $tenantArgs = $Tenants | ForEach-Object { "--tenant"; $_ }
@@ -95,7 +100,7 @@ try {
     dotnet run --project $cli -- limits snapshot-all @tenantArgs
     $limitsFailed = $LASTEXITCODE -ne 0
 
-    $result = Get-ScheduledRunResult -ExtractFailed $extractFailed -CoverageFailed $coverageFailed -RosterFailed $rosterFailed -LimitsFailed $limitsFailed
+    $result = Get-ScheduledRunResult -ExtractFailed $extractFailed -CoverageFailed $coverageFailed -RosterFailed $rosterFailed -LimitsFailed $limitsFailed -HeldBackDays $heldBackDays
     Write-Host ("`n[{0}] {1} (log: {2})" -f (Get-Date -Format "s"), $result.Summary, $log)
 }
 finally {

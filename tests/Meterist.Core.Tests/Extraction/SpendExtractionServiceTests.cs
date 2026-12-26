@@ -546,6 +546,178 @@ public class SpendExtractionServiceTests
         Assert.Single(userRepo.Upserted);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ExtractAsync_ReportsTheDaysAVendorHeldBack_OnTheResult_WhetherOrNotItIsADryRun(bool dryRun)
+    {
+        var vendorId = Guid.NewGuid();
+        var later = Period.Start.AddDays(2);
+        var earlier = Period.Start;
+        var raw = new RawVendorSpendData
+        {
+            VendorId = vendorId,
+            TenantId = "ecosync",
+            Period = Period,
+            RecordsByDate = new Dictionary<DateOnly, IReadOnlyList<IReadOnlyDictionary<string, object?>>>(),
+            HeldBackDays = [later, earlier],
+        };
+
+        var service = new SpendExtractionService(
+            [new FakeExtractor(vendorId, raw)],
+            [new FakeNormalizer(vendorId, [])],
+            new FakeRawExtractionRepository(), new FakeDailySpendRepository(),
+            new FakeVendorRateConfigRepository(), NullLogger<SpendExtractionService>.Instance);
+
+        var result = Assert.Single(await service.ExtractAsync(
+            "ecosync", Period, cancellationToken: TestContext.Current.CancellationToken, dryRun: dryRun));
+
+        // The run succeeded, and says so, but it must not look clean: the days are on the result, in date order, and the
+        // exit code has its own bit for them.
+        Assert.Equal(VendorExtractionStatus.Succeeded, result.Status);
+        Assert.True(result.HasHeldBackDays());
+        Assert.Equal([earlier, later], result.HeldBackDays);
+        Assert.Equal(ExtractionExitCode.HeldBack, ExtractionExitCode.For([result]));
+    }
+
+    [Fact]
+    public async Task ExtractAsync_WhenNothingWasHeldBack_ReportsNoHeldBackDays()
+    {
+        var vendorId = Guid.NewGuid();
+        var service = new SpendExtractionService(
+            [new FakeExtractor(vendorId, EmptyRawData(vendorId))],
+            [new FakeNormalizer(vendorId, [])],
+            new FakeRawExtractionRepository(), new FakeDailySpendRepository(),
+            new FakeVendorRateConfigRepository(), NullLogger<SpendExtractionService>.Instance);
+
+        var result = Assert.Single(await service.ExtractAsync(
+            "ecosync", Period, cancellationToken: TestContext.Current.CancellationToken));
+
+        Assert.Null(result.HeldBackDays);
+        Assert.False(result.HasHeldBackDays());
+        Assert.Equal(0, ExtractionExitCode.For([result]));
+    }
+
+    private static readonly DateOnly[] HeldBackInOrder = [Period.Start, Period.Start.AddDays(2)];
+
+    private static RawVendorSpendData RawDataWithHeldBackDays(Guid vendorId) => new()
+    {
+        VendorId = vendorId,
+        TenantId = "ecosync",
+        Period = Period,
+        RecordsByDate = new Dictionary<DateOnly, IReadOnlyList<IReadOnlyDictionary<string, object?>>>(),
+        // Out of order on purpose: the result lists them in date order.
+        HeldBackDays = [HeldBackInOrder[1], HeldBackInOrder[0]],
+    };
+
+    private static void AssertFailedButStillReportsTheHeldBackDays(VendorExtractionResult result)
+    {
+        // A failure must not hide the held-back days: the CLI prints its HELD BACK line from them and the exit code folds
+        // them in, so a failed run reads 3 (failed and held back), not 1.
+        Assert.True(result.HasHeldBackDays());
+        Assert.Equal(HeldBackInOrder, result.HeldBackDays);
+        Assert.Equal(ExtractionExitCode.Failed | ExtractionExitCode.HeldBack, ExtractionExitCode.For([result]));
+    }
+
+    [Fact]
+    public async Task ExtractAsync_WhenTheDailyReadBackFails_TheFailedResultStillReportsTheHeldBackDays()
+    {
+        var vendorId = Guid.NewGuid();
+        var dailyRepo = new FakeDailySpendRepository();
+        dailyRepo.LoseDays.Add(Period.Start.AddDays(1));
+
+        var service = new SpendExtractionService(
+            [new FakeExtractor(vendorId, RawDataWithHeldBackDays(vendorId))],
+            [new FakeNormalizer(vendorId, [new() { TenantId = "ecosync", VendorId = vendorId, Date = Period.Start.AddDays(1) }])],
+            new FakeRawExtractionRepository(), dailyRepo,
+            new FakeVendorRateConfigRepository(), NullLogger<SpendExtractionService>.Instance);
+
+        var result = Assert.Single(await service.ExtractAsync(
+            "ecosync", Period, cancellationToken: TestContext.Current.CancellationToken));
+
+        Assert.Equal(VendorExtractionStatus.Failed, result.Status);
+        AssertFailedButStillReportsTheHeldBackDays(result);
+    }
+
+    [Fact]
+    public async Task ExtractAsync_WhenNoNormalizerIsRegistered_TheFailedResultStillReportsTheHeldBackDays()
+    {
+        var vendorId = Guid.NewGuid();
+
+        var service = new SpendExtractionService(
+            [new FakeExtractor(vendorId, RawDataWithHeldBackDays(vendorId))], [],
+            new FakeRawExtractionRepository(), new FakeDailySpendRepository(),
+            new FakeVendorRateConfigRepository(), NullLogger<SpendExtractionService>.Instance);
+
+        var result = Assert.Single(await service.ExtractAsync(
+            "ecosync", Period, cancellationToken: TestContext.Current.CancellationToken));
+
+        Assert.Equal(VendorExtractionStatus.Failed, result.Status);
+        AssertFailedButStillReportsTheHeldBackDays(result);
+    }
+
+    [Fact]
+    public async Task ExtractAsync_WhenAPersistenceStepAfterTheDailyWriteThrows_TheFailedResultStillReportsTheHeldBackDays()
+    {
+        var vendorId = Guid.NewGuid();
+        var userRepo = new FakeUserRepository { ThrowsOnWrite = new InvalidOperationException("disk full") };
+
+        var service = new SpendExtractionService(
+            [new FakeExtractor(vendorId, RawDataWithHeldBackDays(vendorId))],
+            [new FakeNormalizer(vendorId, [])],
+            new FakeRawExtractionRepository(), new FakeDailySpendRepository(),
+            new FakeVendorRateConfigRepository(), NullLogger<SpendExtractionService>.Instance,
+            [new FakeUserNormalizer(vendorId, [new() { TenantId = "ecosync", VendorId = vendorId, Date = Period.Start, UserId = "u1" }])],
+            userRepo);
+
+        var result = Assert.Single(await service.ExtractAsync(
+            "ecosync", Period, cancellationToken: TestContext.Current.CancellationToken));
+
+        Assert.Equal(VendorExtractionStatus.Failed, result.Status);
+        Assert.Contains("disk full", result.Detail);
+        AssertFailedButStillReportsTheHeldBackDays(result);
+    }
+
+    [Fact]
+    public async Task ExtractAsync_WhenALaterStepIsNotImplemented_TheResultStillReportsTheHeldBackDays()
+    {
+        var vendorId = Guid.NewGuid();
+        var userRepo = new FakeUserRepository { ThrowsOnWrite = new NotImplementedException("not yet") };
+
+        var service = new SpendExtractionService(
+            [new FakeExtractor(vendorId, RawDataWithHeldBackDays(vendorId))],
+            [new FakeNormalizer(vendorId, [])],
+            new FakeRawExtractionRepository(), new FakeDailySpendRepository(),
+            new FakeVendorRateConfigRepository(), NullLogger<SpendExtractionService>.Instance,
+            [new FakeUserNormalizer(vendorId, [new() { TenantId = "ecosync", VendorId = vendorId, Date = Period.Start, UserId = "u1" }])],
+            userRepo);
+
+        var result = Assert.Single(await service.ExtractAsync(
+            "ecosync", Period, cancellationToken: TestContext.Current.CancellationToken));
+
+        Assert.Equal(VendorExtractionStatus.NotImplemented, result.Status);
+        Assert.Equal(HeldBackInOrder, result.HeldBackDays);
+    }
+
+    [Fact]
+    public async Task ExtractAsync_WhenTheExtractorItselfFails_NoDaysAreReportedHeldBack()
+    {
+        // Nothing was extracted, so no day was held back: the run is a plain failure, exit code 1.
+        var vendorId = Guid.NewGuid();
+        var service = new SpendExtractionService(
+            [new ThrowingExtractor(vendorId, new InvalidOperationException("boom"))],
+            [new FakeNormalizer(vendorId, [])],
+            new FakeRawExtractionRepository(), new FakeDailySpendRepository(),
+            new FakeVendorRateConfigRepository(), NullLogger<SpendExtractionService>.Instance);
+
+        var result = Assert.Single(await service.ExtractAsync(
+            "ecosync", Period, cancellationToken: TestContext.Current.CancellationToken));
+
+        Assert.Equal(VendorExtractionStatus.Failed, result.Status);
+        Assert.Null(result.HeldBackDays);
+        Assert.Equal(ExtractionExitCode.Failed, ExtractionExitCode.For([result]));
+    }
+
     [Fact]
     public void WouldChangeOtherStoredData_CountsRemovedPerUserRows()
     {
@@ -1124,9 +1296,17 @@ public class SpendExtractionServiceTests
 
         public int Planned { get; private set; }
 
+        /// <summary>When set, every write throws it: a persistence step that fails after the daily totals are saved.</summary>
+        public Exception? ThrowsOnWrite { get; init; }
+
         public Task<UserUsageUpsertResult> UpsertAsync(
             IEnumerable<UserDailyUsageRecord> records, CancellationToken cancellationToken = default)
         {
+            if (ThrowsOnWrite is not null)
+            {
+                throw ThrowsOnWrite;
+            }
+
             var list = records.ToList();
             Upserted.AddRange(list);
             return Task.FromResult(new UserUsageUpsertResult(list.Count, 0, 0));

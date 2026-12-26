@@ -37,10 +37,6 @@ public sealed class HttpClaudeAnalyticsCostRepository : IClaudeAnalyticsCostRepo
 
     private const string AnthropicVersion = "2023-06-01";
 
-    // "starting_at ... must be within last 365 days, no earlier than 2026-01-01T00:00:00Z".
-    private static readonly DateOnly EarliestAllowedDate = new(2026, 1, 1);
-    private const int MaxLookbackDays = 365;
-
     // A request spans at most 31 days, distinct from page-size pagination.
     private const int MaxWindowSpanDays = 31;
 
@@ -77,8 +73,8 @@ public sealed class HttpClaudeAnalyticsCostRepository : IClaudeAnalyticsCostRepo
     public async Task<ClaudeCostPull> QueryUserCostPullAsync(
         string analyticsApiKey, DateRange period, CancellationToken cancellationToken = default)
     {
-        var earliestByLookback = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(-MaxLookbackDays));
-        var earliestAllowed = earliestByLookback > EarliestAllowedDate ? earliestByLookback : EarliestAllowedDate;
+        // "starting_at ... must be within last 365 days, no earlier than 2026-01-01T00:00:00Z".
+        var earliestAllowed = ClaudeAnalyticsLookback.EarliestAllowedStart(DateTime.UtcNow);
 
         var effectiveStart = period.Start;
         if (effectiveStart < earliestAllowed)
@@ -136,12 +132,12 @@ public sealed class HttpClaudeAnalyticsCostRepository : IClaudeAnalyticsCostRepo
 
         return new ClaudeCostPull(
             rows, covered, DescribeCoverage(period, effectiveStart, covered.Count, oldestRefresh, incompleteWindows, unreliable.Count),
-            unreliable);
+            unreliable, effectiveStart);
     }
 
     // Days whose rows may be partial because a row in them could not be read: a row with no cost amount (its day is known) or
-    // one whose day could not be read at all (any day in the window might be the one). Per-person rows are not written for
-    // them, neither replaced nor updated, since a partial day would overwrite a good stored one with less.
+    // one whose day could not be read at all (any day in the window might be the one). Unknown, not empty: the extractor leaves
+    // them out entirely, since a partial or zero day would overwrite a good stored one with less.
     private static void AddUnreliableDays(
         HashSet<DateOnly> unreliable, DateOnly windowStart, DateOnly windowEndExclusive, WindowOutcome window)
     {
@@ -182,8 +178,10 @@ public sealed class HttpClaudeAnalyticsCostRepository : IClaudeAnalyticsCostRepo
         var requested = effectiveStart > period.End ? 0 : period.End.DayNumber - effectiveStart.DayNumber + 1;
         var leftAsStored = requested - coveredCount;
 
+        // The oldest refresh time among the 31-day windows, not "refreshed through": an old, settled window can keep an old time
+        // while the newest one was refreshed just now, and each window is judged on its own.
         var note = oldestRefresh is { } refreshed
-            ? $"Claude Enterprise report refreshed through {refreshed.UtcDateTime:yyyy-MM-dd HH:mm}Z; per-person rows replaced for {coveredCount} day(s)"
+            ? $"Claude Enterprise report: oldest window last refreshed {refreshed.UtcDateTime:yyyy-MM-dd HH:mm}Z; per-person rows replaced for {coveredCount} day(s)"
             : $"Claude Enterprise report gave no refresh time; per-person rows replaced for {coveredCount} day(s)";
 
         if (leftAsStored > 0)
@@ -196,10 +194,11 @@ public sealed class HttpClaudeAnalyticsCostRepository : IClaudeAnalyticsCostRepo
 
         if (unreliableCount > 0)
         {
-            note += $"; {unreliableCount} day(s) held back from per-person rows because a cost row could not be read";
+            note += $"; {unreliableCount} day(s) held back because a cost row could not be read: nothing was written for them "
+                + "(no daily total, seat fee or per-person rows) and what is stored was left as it was";
         }
 
-        return [note];
+        return ClaudeAnalyticsLookback.DescribeSkippedDays(period, effectiveStart) is { } skipped ? [note, skipped] : [note];
     }
 
     private async Task<WindowOutcome> QueryWindowAsync(
@@ -258,12 +257,12 @@ public sealed class HttpClaudeAnalyticsCostRepository : IClaudeAnalyticsCostRepo
                         DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var startingAtUtc))
                 {
                     // Left out of the rows as before, but no longer silently. Its day is unknown, so any day in the window may
-                    // be short of this row's cost: the window replaces nothing and writes no per-person rows.
+                    // be short of this row's cost: the window replaces nothing, and every day in it is reported as unreliable.
                     outcome.Incomplete = true;
                     outcome.Damaged = true;
                     _logger.LogWarning(
                         "Claude Enterprise analytics cost returned a row with a missing or unreadable starting_at; "
-                        + "no per-person rows will be written for the window starting {WindowStart}.",
+                        + "nothing will be written for the days of the window starting {WindowStart}.",
                         windowStart);
                     continue;
                 }
@@ -271,8 +270,8 @@ public sealed class HttpClaudeAnalyticsCostRepository : IClaudeAnalyticsCostRepo
                 var rowDate = DateOnly.FromDateTime(startingAtUtc);
                 if (row.Cost?.Amount is null)
                 {
-                    // Still returned as a zero-dollar row, as before, so the daily total is unchanged. But the cost is unknown,
-                    // so per-person rows for that day would come out short: none are written for it, replaced or updated.
+                    // Still returned as a zero-dollar row, but the cost is unknown, so that day is reported as unreliable and the
+                    // extractor leaves it out entirely rather than storing the zero over a real figure.
                     outcome.UnreadableDays.Add(rowDate);
                 }
 
@@ -394,7 +393,7 @@ public sealed class HttpClaudeAnalyticsCostRepository : IClaudeAnalyticsCostRepo
         /// <summary>True when a row's day could not be read, so any day in the window might be missing that row's cost.</summary>
         public bool Damaged { get; set; }
 
-        /// <summary>Days with a row whose cost amount was missing: still returned as zero, but not trusted for per-person rows.</summary>
+        /// <summary>Days with a row whose cost amount was missing: still returned as zero, but the day is unknown, not trusted.</summary>
         public HashSet<DateOnly> UnreadableDays { get; } = [];
     }
 

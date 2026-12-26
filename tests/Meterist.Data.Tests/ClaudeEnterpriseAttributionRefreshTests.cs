@@ -181,7 +181,7 @@ public sealed class ClaudeEnterpriseAttributionRefreshTests : IDisposable
     }
 
     [Fact]
-    public async Task ADayWithACostRowThatCouldNotBeRead_WritesNoPerPersonRows_NeitherOverwritingNorCreatingOne()
+    public async Task ADayWithACostRowThatCouldNotBeRead_IsUnknown_SoNothingIsWrittenForIt()
     {
         var ct = TestContext.Current.CancellationToken;
         var nextDay = Day.AddDays(1);
@@ -190,16 +190,59 @@ public sealed class ClaudeEnterpriseAttributionRefreshTests : IDisposable
         // A good figure is stored for the first day only.
         await PullAsync([Row(Day, 2.00m, userId: "user-test-a")], new DateRange(Day, Day), AllDays(new DateRange(Day, Day)), ct: ct);
 
-        // The next report has a row for each day with no cost amount: the client still returns it as zero dollars (so the
-        // daily total is unchanged from before), reports neither day as covered, and holds both back from per-person rows.
+        // The next report has a row for each day with no cost amount: the client returns it as zero dollars, reports neither
+        // day as covered, and flags both as unreliable.
         await PullAsync(
             [Row(Day, 0m, userId: "user-test-a"), Row(nextDay, 0m, userId: "user-test-a")],
             both, covered: [], unreliable: [Day, nextDay], ct: ct);
 
-        var perPerson = await PerPersonAsync("t1", both, ct);
-        var kept = Assert.Single(perPerson);
+        // The first day keeps its real total (Claude's daily records are overwritten on every pull, so a $0 here would
+        // have replaced it) and its per-person row. The second day is unknown, not empty: no daily record, no seat fee,
+        // no per-person row was created for it.
+        Assert.Equal(2.00m, await DailyUsageAsync("t1", Day, ct));
+        Assert.Empty(await DailyRecordsAsync("t1", new DateRange(nextDay, nextDay), ct));
+
+        var kept = Assert.Single(await PerPersonAsync("t1", both, ct));
         Assert.Equal(Day, kept.Date);
-        Assert.Equal(2.00m, kept.Amount);   // not overwritten with the zero from the unreadable row
+        Assert.Equal(2.00m, kept.Amount);
+    }
+
+    [Fact]
+    public async Task AWindowWhoseDayCouldNotBeRead_WritesNothingForAnyOfItsDays_NotEvenTheEmptyOnes()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var nextDay = Day.AddDays(1);
+        var both = new DateRange(Day, nextDay);
+        await PullAsync([Row(Day, 4.00m, userId: "user-test-a")], new DateRange(Day, Day), AllDays(new DateRange(Day, Day)), ct: ct);
+
+        // A row whose day cannot be read taints the whole window. The client left that row out, so both days look empty here,
+        // but empty is exactly what they must not be stored as.
+        await PullAsync([], both, covered: [], unreliable: [Day, nextDay], ct: ct);
+
+        Assert.Equal(4.00m, await DailyUsageAsync("t1", Day, ct));
+        Assert.Empty(await DailyRecordsAsync("t1", new DateRange(nextDay, nextDay), ct));
+        Assert.Equal(4.00m, Assert.Single(await PerPersonAsync("t1", both, ct)).Amount);
+    }
+
+    [Fact]
+    public async Task ADayBeforeWhereThePullActuallyStarted_KeepsItsStoredTotalAndPerPersonRows_InsteadOfBecomingAZeroDay()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var nextDay = Day.AddDays(1);
+        var both = new DateRange(Day, nextDay);
+
+        // A real day, stored earlier while the API could still be asked about it.
+        await PullAsync([Row(Day, 5.00m, userId: "user-test-a")], new DateRange(Day, Day), AllDays(new DateRange(Day, Day)), ct: ct);
+
+        // Now the same run asks from that day, but the API only accepts the second day on: the first was never read.
+        await PullAsync([Row(nextDay, 1.00m, userId: "user-test-a")], both, [nextDay], effectiveStart: nextDay, ct: ct);
+
+        // The first day was not filled in as empty, so its total and its per-person row are as they were...
+        Assert.Equal(5.00m, await DailyUsageAsync("t1", Day, ct));
+        var kept = Assert.Single(await PerPersonAsync("t1", new DateRange(Day, Day), ct));
+        Assert.Equal(5.00m, kept.Amount);
+        // ... and the day the API was asked about is stored normally.
+        Assert.Equal(1.00m, await DailyUsageAsync("t1", nextDay, ct));
     }
 
     [Fact]
@@ -224,12 +267,14 @@ public sealed class ClaudeEnterpriseAttributionRefreshTests : IDisposable
         string tenant = "t1",
         bool dryRun = false,
         IReadOnlyCollection<DateOnly>? unreliable = null,
+        DateOnly? effectiveStart = null,
         CancellationToken ct = default)
     {
         // A fresh context per run, like one CLI invocation.
         await using var context = NewContext();
         var extractor = new ClaudeEnterpriseSpendExtractor(
-            new FixedSecretStore(), new ScriptedCostRepository(rows, covered, unreliable), NullLogger<ClaudeEnterpriseSpendExtractor>.Instance);
+            new FixedSecretStore(), new ScriptedCostRepository(rows, covered, unreliable, effectiveStart),
+            NullLogger<ClaudeEnterpriseSpendExtractor>.Instance);
 
         var service = new SpendExtractionService(
             [extractor],
@@ -251,6 +296,12 @@ public sealed class ClaudeEnterpriseAttributionRefreshTests : IDisposable
         await using var context = NewContext();
         var records = await new EfDailySpendRepository(context).GetAsync(tenant, Vendor, new DateRange(day, day), ct);
         return Assert.Single(records).UsageOrOverage;
+    }
+
+    private async Task<IReadOnlyList<DailySpendRecord>> DailyRecordsAsync(string tenant, DateRange range, CancellationToken ct)
+    {
+        await using var context = NewContext();
+        return await new EfDailySpendRepository(context).GetAsync(tenant, Vendor, range, ct);
     }
 
     private async Task<IReadOnlyList<UserDailyUsageRecord>> PerPersonAsync(string tenant, DateRange range, CancellationToken ct)
@@ -283,7 +334,8 @@ public sealed class ClaudeEnterpriseAttributionRefreshTests : IDisposable
     private sealed class ScriptedCostRepository(
         IReadOnlyList<IReadOnlyDictionary<string, object?>> rows,
         IReadOnlyCollection<DateOnly>? covered,
-        IReadOnlyCollection<DateOnly>? unreliable = null) : IClaudeAnalyticsCostReportRepository
+        IReadOnlyCollection<DateOnly>? unreliable = null,
+        DateOnly? effectiveStart = null) : IClaudeAnalyticsCostReportRepository
     {
         public Task<IReadOnlyList<IReadOnlyDictionary<string, object?>>> QueryUserCostRowsAsync(
             string analyticsApiKey, DateRange period, CancellationToken cancellationToken = default) =>
@@ -291,7 +343,7 @@ public sealed class ClaudeEnterpriseAttributionRefreshTests : IDisposable
 
         public Task<ClaudeCostPull> QueryUserCostPullAsync(
             string analyticsApiKey, DateRange period, CancellationToken cancellationToken = default) =>
-            Task.FromResult(new ClaudeCostPull(rows, covered, [], unreliable));
+            Task.FromResult(new ClaudeCostPull(rows, covered, [], unreliable, effectiveStart));
     }
 
     private sealed class FixedSecretStore : ISecretStore

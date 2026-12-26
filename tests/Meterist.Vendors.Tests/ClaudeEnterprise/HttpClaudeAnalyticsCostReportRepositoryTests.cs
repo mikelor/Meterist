@@ -195,6 +195,50 @@ public class HttpClaudeAnalyticsCostReportRepositoryTests
         Assert.Contains("partial", ex.Message);
     }
 
+    [Fact]
+    public async Task QueryUserCostPullAsync_ReportsWhereAClampedPullStarted_AndStillCannotSayWhatIsComplete()
+    {
+        using var server = WireMockServer.Start();
+        server
+            .Given(Request.Create().WithPath(UserCostReportPath).UsingGet())
+            .RespondWith(Response.Create()
+                .WithStatusCode(200)
+                .WithHeader("Content-Type", "application/json")
+                .WithBody("""{ "data": [], "has_more": false, "next_page": null }"""));
+
+        // The earliest day the API accepts moves with the clock, so the period is built from the same rule the client uses.
+        var earliest = ClaudeAnalyticsLookback.EarliestAllowedStart(DateTime.UtcNow);
+        var period = new DateRange(earliest.AddDays(-3), earliest.AddDays(1));
+
+        var pull = await CreateRepository(server).QueryUserCostPullAsync(
+            AnalyticsApiKey, period, TestContext.Current.CancellationToken);
+
+        Assert.Equal(earliest, pull.EffectiveStart);
+        Assert.Null(pull.CoveredDays);   // this report cannot say what is complete: stored rows are only inserted or updated
+        Assert.Contains(pull.Notes, n => n.Contains("3 day(s) from") && n.Contains("left unchanged"));
+        Assert.Contains($"starting_at={earliest:yyyy-MM-dd}", server.LogEntries.First().RequestMessage!.Url!);
+    }
+
+    [Fact]
+    public async Task QueryUserCostPullAsync_WithoutAClamp_StartsAtThePeriodStart()
+    {
+        using var server = WireMockServer.Start();
+        server
+            .Given(Request.Create().WithPath(UserCostReportPath).UsingGet())
+            .RespondWith(Response.Create()
+                .WithStatusCode(200)
+                .WithHeader("Content-Type", "application/json")
+                .WithBody("""{ "data": [], "has_more": false, "next_page": null }"""));
+
+        var period = new DateRange(new DateOnly(2026, 7, 20), new DateOnly(2026, 7, 21));
+
+        var pull = await CreateRepository(server).QueryUserCostPullAsync(
+            AnalyticsApiKey, period, TestContext.Current.CancellationToken);
+
+        Assert.Equal(period.Start, pull.EffectiveStart);
+        Assert.Empty(pull.Notes);
+    }
+
     private static HttpClaudeAnalyticsCostReportRepository CreateRepository(WireMockServer server)
     {
         var httpClient = new HttpClient { BaseAddress = new Uri(server.Url + "/") };
